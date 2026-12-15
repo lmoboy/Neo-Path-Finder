@@ -16,6 +16,14 @@ internal interface TerrainSource {
 
 	fun chunkFlags(chunkX: Int, chunkZ: Int, table: BlockPhysicsTable): Int
 
+	fun readableFlags(table: BlockPhysicsTable): Int {
+		var flags = 0
+		forEachReadableChunk { chunkX, chunkZ -> flags = flags or chunkFlags(chunkX, chunkZ, table) }
+		return flags
+	}
+
+	fun onBlockChanged(x: Int, y: Int, z: Int) {}
+
 	fun forEachReadableChunk(action: (chunkX: Int, chunkZ: Int) -> Unit)
 
 	fun attach(chunkX: Int, chunkZ: Int): Boolean

@@ -201,7 +201,7 @@ internal class LiveSections(
 	private fun scannedFlags(): Int {
 		if (!flagsScanned) synchronized(this) {
 			if (!flagsScanned) {
-				source.forEachReadableChunk { chunkX, chunkZ -> mark(source.chunkFlags(chunkX, chunkZ, table)) }
+				mark(source.readableFlags(table))
 				forEachSection { _, section -> mark(flagsOf(section)) }
 				flagsScanned = true
 			}

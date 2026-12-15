@@ -192,12 +192,12 @@ own modules (`player`, `world`) keep the dot form.
 - Vanilla physics constants live in `src/main/kotlin/com/nekiplay/neopathfinder/pathing/physics/Vanilla.kt`
   rather than being read from the runtime; they should be extracted from the 26.2 runtime
   where feasible.
-- Terrain sections are derived from live client chunk sections on planner threads. The
-  engine uses lock-free immutable snapshots and retries, but concurrent block changes in
-  a section being derived remain a low-probability race that needs a larger snapshotting
-  pipeline to eliminate completely.
+- Terrain derivation on planner threads uses client-thread copies of chunk sections rather
+  than live chunk storage. Snapshot requests are batched per 3x3 chunk neighborhood and
+  cached with invalidation on block changes and chunk reloads, so a client thread stall can
+  still delay a snapshot request until its timeout.
 - The mod packages no oracle/replay regression suite for full path planning; only the pure
-  logic unit tests are present.
+  logic unit tests and dev-client smoke checks are present.
 
 ## Credits
 

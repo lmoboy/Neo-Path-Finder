@@ -75,6 +75,7 @@ class PathingWorld internal constructor(
 	}
 
 	fun onBlockChanged(pos: BlockPos) {
+		source.onBlockChanged(pos.x, pos.y, pos.z)
 		changed(pos.x, pos.y, pos.z, waterOnly = false)
 		changed(pos.x, pos.y - 1, pos.z, waterOnly = true)
 		for (dy in -1..1) {

@@ -23,6 +23,12 @@ which are not part of this pathfinder-only build. They have been removed.
   behind `-Dneopathfinder.tracePackets=true`.
 - `ServerCorrections` no longer reads live player state from the netty thread. It uses a
   client-thread snapshot for player id, position, rotation, and ground state.
+- Planner and rollout threads no longer read live Minecraft chunk sections. `MinecraftTerrainSource`
+  copies immutable chunk-section snapshots on the client thread in 3x3 neighborhoods, caches
+  them with invalidation on block changes and chunk reloads, and derives sections and chunk
+  flags from those copies. Readability checks and chunk iteration use the client-maintained
+  admitted and detached sets instead of live chunk storage, and player chunk and view distance
+  values are cached on the client thread.
 - `PathingSession.telemetry()` no longer allocates a dropped waypoint list on every call.
 - Waypoint priming clears the inherited jump flag when starting from a terminal frame.
 - `/path` coordinate arguments are validated, which removes the Brigadier ambiguity warnings
