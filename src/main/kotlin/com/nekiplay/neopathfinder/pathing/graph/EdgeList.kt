@@ -27,11 +27,17 @@ class EdgeList(initialCapacity: Int = 16) {
 	private val targets = LongArrayList(initialCapacity)
 	private val costs = DoubleArrayList(initialCapacity)
 
+	// A missing bit proves absence. Collisions and removals only cause extra scans.
+	private var membership = 0L
+
+	private fun bit(node: Long) = 1L shl ((node * -7046029254386353131L) ushr 58).toInt()
+
 	val size: Int get() = targets.size
 
 	fun isEmpty(): Boolean = targets.isEmpty
 
 	fun clear() {
+		membership = 0L
 		targets.clear()
 		costs.clear()
 	}
@@ -41,6 +47,7 @@ class EdgeList(initialCapacity: Int = 16) {
 	fun cost(index: Int): Double = costs.getDouble(index)
 
 	fun indexOf(node: Long): Int {
+		if (membership and bit(node) == 0L) return -1
 		val elements = targets.elements()
 		for (i in targets.indices) if (elements[i] == node) return i
 		return -1
@@ -59,6 +66,7 @@ class EdgeList(initialCapacity: Int = 16) {
 
 	fun append(node: Long, cost: Double) {
 		checkCost(cost)
+		membership = membership or bit(node)
 		targets.add(node)
 		costs.add(cost)
 	}
@@ -67,6 +75,7 @@ class EdgeList(initialCapacity: Int = 16) {
 		checkCost(cost)
 		val index = indexOf(node)
 		if (index < 0) {
+			membership = membership or bit(node)
 			targets.add(node)
 			costs.add(cost)
 		} else if (!keepLower || cost < costs.getDouble(index)) {
@@ -100,6 +109,7 @@ class EdgeList(initialCapacity: Int = 16) {
 
 	fun copy(): EdgeList {
 		val out = EdgeList(maxOf(size, 1))
+		out.membership = membership
 		out.targets.addAll(targets)
 		out.costs.addAll(costs)
 		return out

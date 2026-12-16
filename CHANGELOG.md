@@ -46,6 +46,7 @@ which are not part of this pathfinder-only build. They have been removed.
 - Cover jump cooldown and landing replay.
 
 ### Performance and caching
+- Skip duplicate edge scans for absent destinations.
 - Added a persistent per-server, per-world, per-dimension chunk cache in
   `TerrainDiskCache`. Planner snapshots are written asynchronously to compressed binary
   region files and loaded back on later sessions, including for unloaded remembered
