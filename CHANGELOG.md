@@ -46,6 +46,7 @@ which are not part of this pathfinder-only build. They have been removed.
 - Cover jump cooldown and landing replay.
 
 ### Performance and caching
+- Start a verified two-block walk while planning longer routes on level ground.
 - Warm sprint movement templates and trajectory search before the first request.
 - Log trajectory duration, expansions per second and JVM heap usage at debug level.
 - Skip duplicate edge scans for absent destinations.

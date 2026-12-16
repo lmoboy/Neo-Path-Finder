@@ -6,6 +6,7 @@ import com.nekiplay.neopathfinder.pathing.core.PLANNER_THREAD_PRIORITY
 import com.nekiplay.neopathfinder.pathing.debug.ImprovementDiff
 import com.nekiplay.neopathfinder.pathing.debug.PlanDump
 import com.nekiplay.neopathfinder.pathing.debug.PlanningDebugChannel
+import com.nekiplay.neopathfinder.pathing.physics.SimulationEnvironmentException
 import com.nekiplay.neopathfinder.pathing.search.ExecutionFeedback
 import com.nekiplay.neopathfinder.pathing.search.MotionPlanResult
 import com.nekiplay.neopathfinder.pathing.search.PlanImprover
@@ -32,6 +33,7 @@ internal class PlanningJob(
 	private val onRehearsal: (RehearsalPoint, PublishedPath) -> Unit = { _, _ -> },
 	private val onRehearsalProgress: (String) -> Unit = {},
 	private val resumed: Boolean = false,
+	private val tryOpening: Boolean = false,
 	val throughMobs: Boolean = false,
 ) {
 	private val world = journey.world
@@ -83,6 +85,18 @@ internal class PlanningJob(
 	private fun run(): PathPlanResult = if (cancelled()) PathPlanResult.Cancelled else plan()
 
 	private fun plan(): PathPlanResult {
+		if (tryOpening && coarse.frame(leg) == null) {
+			val revision = world.revision
+			val opening = try {
+				openingWalk(preparation, snapshot, revision, cancelled)
+			} catch (_: SimulationEnvironmentException) {
+				// Missing terrain can still become available to the full search.
+				null
+			}
+			if (opening != null && revision == world.revision && !cancelled() &&
+				coarse.failure(leg, start) == null && coarse.frame(leg) == null
+			) return PathPlanResult.Planned(opening)
+		}
 		val began = System.nanoTime()
 		enter("awaiting a coarse route from $start")
 		val frame = (if (resumed) coarse.resumable(leg, start, SpeedClass.of(preparation.initial.velocity.horizontalDistance())) else null)

@@ -63,6 +63,17 @@ Coordinates accept absolute integers or relative `~` and `~n` tokens. Turn speed
 accelerations, and noise are in degrees per tick, degrees per tick squared, and degrees
 per tick respectively.
 
+## First movement
+
+For a single destination at least 12 horizontal blocks away, the planner can start
+a two-block walk while it searches for the full route. The player must be at rest
+on clear, level ground and facing within one turn of the opening direction.
+The planner simulates the walk and verifies a complete stop before replay.
+If the next segment is late, the player waits there. The destination can still
+prove unreachable after movement starts.
+
+Short trips, waypoint routes, rehearsals and unsuitable starts use normal planning.
+
 ## Terrain cache
 
 Chunks copied for planning are written asynchronously to a versioned binary cache

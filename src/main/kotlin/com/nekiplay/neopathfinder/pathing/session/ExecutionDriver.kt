@@ -126,7 +126,12 @@ internal class ExecutionDriver(private val walk: PathingSession) {
 	}
 
 	private fun SafeContext.finishTrajectory(replay: Replay) {
-		if (replay.path.partial) return enterHold(replay)
+		if (replay.path.partial) {
+			if (walk.launcher.current == null && walk.launcher.successorReady) {
+				return with(walk.launcher) { resumeAfterHold() }
+			}
+			return enterHold(replay)
+		}
 		complete(replay)
 	}
 
