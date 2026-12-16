@@ -1,14 +1,21 @@
 package com.nekiplay.neopathfinder.pathing.coarse
 
+import com.lambda.interaction.managers.rotating.Rotation
+import com.nekiplay.neopathfinder.pathing.actions.MotionConstraints
 import com.nekiplay.neopathfinder.pathing.actions.SimpleMoveOptions
 import com.nekiplay.neopathfinder.pathing.core.Stance
 import com.nekiplay.neopathfinder.pathing.physics.FallLimits
+import com.nekiplay.neopathfinder.pathing.physics.MovementSimulationState
+import com.nekiplay.neopathfinder.pathing.physics.PlayerPhysicsProfile
+import com.nekiplay.neopathfinder.pathing.search.MotionPlanResult
+import com.nekiplay.neopathfinder.pathing.search.SearchConfig
+import com.nekiplay.neopathfinder.pathing.search.SearchLoop
 import com.nekiplay.neopathfinder.pathing.session.defaultStartupMoveOptions
-import com.nekiplay.neopathfinder.pathing.world.CoarseVoxel
-import com.nekiplay.neopathfinder.pathing.world.CoarseVoxelView
-import com.nekiplay.neopathfinder.pathing.world.CollisionClass
-import net.minecraft.world.phys.shapes.Shapes
-import net.minecraft.world.phys.shapes.VoxelShape
+import com.nekiplay.neopathfinder.pathing.world.snapshot.SimulationSnapshotBounds
+import com.nekiplay.neopathfinder.pathing.world.snapshot.SnapshotBlockPhysics
+import com.nekiplay.neopathfinder.pathing.world.snapshot.SnapshotSimulationEnvironment
+import net.minecraft.core.BlockPos
+import net.minecraft.world.phys.Vec3
 
 object MoveLibraryPrewarm {
 	@JvmStatic
@@ -20,7 +27,10 @@ object MoveLibraryPrewarm {
 				if (options.fallLimits != FallLimits.IMMUNE) {
 					CoarsePlanningState.prewarm(options.copy(fallLimits = FallLimits.IMMUNE))
 				}
-				warmCoarsePlanner(options)
+				val sprint = options.copy(jumpPenaltyTicks = 0.0, allowNeoJumps = false)
+				CoarsePlanningState.prewarm(sprint)
+				CoarsePlanningState.prewarm(sprint.copy(fallLimits = FallLimits.IMMUNE))
+				warmPlanner(sprint)
 			}.onFailure { failure ->
 				System.err.println("[NeoPathfinder] Move library prewarm failed: " + failure)
 			}
@@ -29,29 +39,23 @@ object MoveLibraryPrewarm {
 		thread.start()
 	}
 
-	private fun warmCoarsePlanner(options: SimpleMoveOptions) {
+	internal fun warmPlanner(options: SimpleMoveOptions): MotionPlanResult? {
 		val library = CoarsePlanningState.libraryFor(options)
-		val view = WarmFlatView()
-		val planner = CoarsePlanner(view, library, Stance(0, 0, 0), Stance(0, 0, 8))
-		planner.repair(maxExpansions = 20_000)
-		planner.routePlan(snapshotRevision = 1L)
-	}
-
-	internal class WarmFlatView : CoarseVoxelView {
-		override fun voxel(x: Int, y: Int, z: Int): CoarseVoxel =
-			if (y <= -1) CoarseVoxel.FULL_BLOCK else CoarseVoxel.AIR
-
-		override fun collisionShape(x: Int, y: Int, z: Int): VoxelShape =
-			if (y <= -1) Shapes.block() else Shapes.empty()
-
-		override fun collisionClass(x: Int, y: Int, z: Int): CollisionClass =
-			if (y <= -1) CollisionClass.FULL else CollisionClass.EMPTY
-
-		override val mayBounce: Boolean get() = false
-		override fun mayBounceWithin(minX: Int, minY: Int, minZ: Int, maxX: Int, maxY: Int, maxZ: Int): Boolean = false
-		override val maySoftLand: Boolean get() = false
-		override fun maySoftLandWithin(minX: Int, minY: Int, minZ: Int, maxX: Int, maxY: Int, maxZ: Int): Boolean = false
-		override fun mayContainHoney(minX: Int, minY: Int, minZ: Int, maxX: Int, maxY: Int, maxZ: Int): Boolean = false
-		override fun isKnown(x: Int, y: Int, z: Int): Boolean = true
+		// Exercise snapshot reads, graph repair, rollout and certification away from the live world.
+		val view = SnapshotSimulationEnvironment.synthetic(
+			SimulationSnapshotBounds(-64, -64, -64, 64, 64, 96),
+			buildMap {
+				for (x in -12..12) for (z in -12..44) put(BlockPos(x, -1, z), SnapshotBlockPhysics.FULL_CUBE)
+			},
+		)
+		val planner = CoarsePlanner(view, library, Stance(0, 0, 0), Stance(0, 0, 32))
+		if (!planner.repair(maxExpansions = 4000).converged) return null
+		val route = planner.routePlan(snapshotRevision = 1L) ?: return null
+		val profile = PlayerPhysicsProfile(0.1, 0.3, 0.08, 0.42, 0.6, 0.0, false, 0.6, 1.8)
+		val initial = MovementSimulationState.synthetic(profile, Vec3(0.5, 0.0, 0.5), Rotation.ZERO)
+		return SearchLoop(
+			route, library.catalog, planner.valueField(), initial, profile, view,
+			MotionConstraints(), SearchConfig(maxExpansions = 512),
+		).run()
 	}
 }
