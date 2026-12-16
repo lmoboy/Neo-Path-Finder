@@ -247,28 +247,40 @@ internal class PlanningJob(
 		return PathPlanResult.Failed(reason)
 	}
 
-	private fun walk(follower: CoarseFollower): PathPlanResult = walkHorizon(
-		follower.route, journey.planner(leg), preparation.initial, preparation.profile, snapshot, preparation.seedConfig, execution,
-		publish = { path, running ->
-			publications++
-			publish(path, running)
-		},
-		started = preparation.startedMillis,
-		searchConfig = preparation.searchConfig,
-		cancelled = cancelled,
-		finalGoal = preparation.finalGoal,
-		world = follower,
-		field = follower.field,
-		probe = probe,
-		onConcluded = {
-			record(it)
-			LOG.info("Trajectory search {} -> {}: {} {}", start, preparation.finalGoal, it, follower.ledger)
-			PlanningDebugChannel.publishExhaustion(it, follower.ledger)
-		},
-		legs = follower,
-		parallelism = preparation.plannerThreads,
-		rootEdits = rootEdits(),
-	)
+	private fun walk(follower: CoarseFollower): PathPlanResult {
+		val startedNanos = System.nanoTime()
+		return walkHorizon(
+			follower.route, journey.planner(leg), preparation.initial, preparation.profile, snapshot, preparation.seedConfig, execution,
+			publish = { path, running ->
+				publications++
+				publish(path, running)
+			},
+			started = preparation.startedMillis,
+			searchConfig = preparation.searchConfig,
+			cancelled = cancelled,
+			finalGoal = preparation.finalGoal,
+			world = follower,
+			field = follower.field,
+			probe = probe,
+			onConcluded = {
+				record(it)
+				if (LOG.isDebugEnabled) {
+					val elapsed = (System.nanoTime() - startedNanos).coerceAtLeast(1L)
+					val runtime = Runtime.getRuntime()
+					LOG.debug(
+						"Trajectory elapsedMs={} expansionsPerSecond={} heapUsedBytes={}",
+						elapsed / 1_000_000L, it.expansions * 1_000_000_000L / elapsed,
+						runtime.totalMemory() - runtime.freeMemory(),
+					)
+				}
+				LOG.info("Trajectory search {} -> {}: {} {}", start, preparation.finalGoal, it, follower.ledger)
+				PlanningDebugChannel.publishExhaustion(it, follower.ledger)
+			},
+			legs = follower,
+			parallelism = preparation.plannerThreads,
+			rootEdits = rootEdits(),
+		)
+	}
 
 	private fun rootEdits(): List<CellEdit> = if (preparation.seedConfig.closeDoors) journey.changedToggles() else emptyList()
 
