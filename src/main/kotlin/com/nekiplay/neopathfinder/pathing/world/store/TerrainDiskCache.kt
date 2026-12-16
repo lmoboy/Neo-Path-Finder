@@ -9,7 +9,7 @@ import io.netty.buffer.Unpooled
 import net.minecraft.SharedConstants
 import net.minecraft.client.Minecraft
 import net.minecraft.client.multiplayer.ClientLevel
-import net.minecraft.client.multiplayer.ServerData
+import com.lambda.Lambda.LOG
 import net.minecraft.network.FriendlyByteBuf
 import net.minecraft.world.level.block.Block
 import net.minecraft.world.level.block.Blocks
@@ -28,9 +28,8 @@ import java.nio.file.Path
 import java.nio.file.StandardOpenOption
 import java.util.Arrays
 import java.util.concurrent.ConcurrentHashMap
-import java.util.concurrent.LinkedBlockingQueue
-import java.util.concurrent.ThreadPoolExecutor
-import java.util.concurrent.TimeUnit
+import java.util.concurrent.Executors
+import java.util.concurrent.Semaphore
 import java.util.zip.GZIPInputStream
 import java.util.zip.GZIPOutputStream
 
@@ -46,12 +45,14 @@ internal class TerrainDiskCache(
 	private val minSectionY: Int,
 	private val sectionCount: Int,
 	private val dataVersion: Int = DATA_VERSION,
+	private val slots: Semaphore = WRITE_SLOTS,
 ) : AutoCloseable {
 	data class DiskChunk(val states: Array<PalettedContainer<BlockState>?>, val flags: Int)
 
 	private val chunksDirectory: Path = directory.resolve("chunks")
 	private val available: MutableSet<Long> = ConcurrentHashMap.newKeySet()
 	private val regions = ConcurrentHashMap<Long, Region>()
+	private val pending = ConcurrentHashMap<Long, Any>()
 
 	@Volatile
 	private var aggregateFlags = 0
@@ -74,12 +75,24 @@ internal class TerrainDiskCache(
 
 	fun store(chunkX: Int, chunkZ: Int, states: Array<PalettedContainer<BlockState>?>) {
 		if (states.size != sectionCount) return
+		if (!slots.tryAcquire()) {
+			LOG.warn("Terrain writer full. Invalidating chunk {}, {}", chunkX, chunkZ)
+			invalidate(chunkX, chunkZ)
+			return
+		}
 		val copy = states.copyOf()
-		enqueue {
+		val key = PathingChunk.key(chunkX, chunkZ)
+		val ticket = Any()
+		pending[key] = ticket
+		enqueue(slots, { pending.remove(key, ticket) }) {
+			if (pending[key] !== ticket) return@enqueue
 			val encoded = encode(chunkX, chunkZ, copy)
 			val region = region(chunkX shr REGION_SHIFT, chunkZ shr REGION_SHIFT, create = true) ?: return@enqueue
 			if (!region.write(chunkX, chunkZ, encoded.payload, encoded.flags)) return@enqueue
-			available.add(PathingChunk.key(chunkX, chunkZ))
+			pending.computeIfPresent(key) { _, latest ->
+				if (latest === ticket) available.add(key)
+				latest
+			}
 			aggregateFlags = aggregateFlags or encoded.flags
 		}
 	}
@@ -89,7 +102,8 @@ internal class TerrainDiskCache(
 		if (!available.contains(key)) return null
 		val payload = try {
 			region(chunkX shr REGION_SHIFT, chunkZ shr REGION_SHIFT, create = false)?.read(chunkX, chunkZ)
-		} catch (_: Throwable) {
+		} catch (error: Exception) {
+			LOG.warn("Terrain cache operation failed in $directory", error)
 			null
 		}
 		if (payload == null) {
@@ -98,7 +112,8 @@ internal class TerrainDiskCache(
 		}
 		return try {
 			decode(chunkX, chunkZ, payload)
-		} catch (_: Throwable) {
+		} catch (error: Exception) {
+			LOG.warn("Terrain cache operation failed in $directory", error)
 			available.remove(key)
 			null
 		}
@@ -106,35 +121,36 @@ internal class TerrainDiskCache(
 
 	fun invalidate(chunkX: Int, chunkZ: Int) {
 		val key = PathingChunk.key(chunkX, chunkZ)
+		pending.remove(key)
 		available.remove(key)
 		enqueue {
+			// A queued store may have published this key after the immediate removal.
+			available.remove(key)
 			region(chunkX shr REGION_SHIFT, chunkZ shr REGION_SHIFT, create = false)?.delete(chunkX, chunkZ)
 		}
 	}
 
 	fun flush() {
 		if (Thread.currentThread() === writerThread) return
-		try {
-			WRITER.submit {
-				for (region in regions.values) region.force()
-			}.get(2, TimeUnit.SECONDS)
-		} catch (_: Throwable) {
-		}
+		WRITER.submit {
+			for (region in regions.values) region.force()
+		}.get()
 	}
 
 	override fun close() {
 		flush()
 	}
 
-	private fun enqueue(task: () -> Unit) {
-		try {
-			WRITER.execute {
-				try {
-					task()
-				} catch (_: Throwable) {
-				}
+	private fun enqueue(permit: Semaphore? = null, cleanup: () -> Unit = {}, task: () -> Unit) {
+		WRITER.execute {
+			try {
+				task()
+			} catch (error: Exception) {
+				LOG.warn("Terrain update failed in $directory", error)
+			} finally {
+				cleanup()
+				permit?.release()
 			}
-		} catch (_: Throwable) {
 		}
 	}
 
@@ -158,7 +174,8 @@ internal class TerrainDiskCache(
 			Files.list(chunksDirectory).use { stream ->
 				stream.filter { REGION_FILE.matches(it.fileName.toString()) }.toList()
 			}
-		} catch (_: IOException) {
+		} catch (error: IOException) {
+			LOG.warn("Cannot scan $chunksDirectory", error)
 			return
 		}
 		if (files.isEmpty()) return
@@ -222,7 +239,8 @@ internal class TerrainDiskCache(
 			}
 			RegionIndex(regionX, regionZ, offsets, lengths, flags)
 		}
-	} catch (_: Throwable) {
+	} catch (error: Exception) {
+		LOG.warn("Terrain cache operation failed in $directory", error)
 		null
 	}
 
@@ -295,7 +313,8 @@ internal class TerrainDiskCache(
 		fun force() {
 			try {
 				channel?.force(false)
-			} catch (_: Throwable) {
+			} catch (error: Exception) {
+				LOG.warn("Terrain cache operation failed in $directory", error)
 			}
 		}
 
@@ -306,7 +325,8 @@ internal class TerrainDiskCache(
 			val index = if (!write || (Files.isRegularFile(path) && Files.size(path) >= DATA_OFFSET)) readIndex(path) else null
 			try {
 				current?.close()
-			} catch (_: Throwable) {
+			} catch (error: Exception) {
+				LOG.warn("Terrain cache operation failed in $directory", error)
 			}
 			channel = if (write) {
 				Files.createDirectories(chunksDirectory)
@@ -464,17 +484,15 @@ internal class TerrainDiskCache(
 		@Volatile
 		private var writerThread: Thread? = null
 
-		private val WRITER: ThreadPoolExecutor = ThreadPoolExecutor(
-			1, 1, 0L, TimeUnit.MILLISECONDS, LinkedBlockingQueue(4096),
-			{ task ->
-				Thread(task, "NeoPathfinder-TerrainCache").apply {
-					isDaemon = true
-					priority = Thread.MIN_PRIORITY
-					writerThread = this
-				}
-			},
-			ThreadPoolExecutor.DiscardPolicy(),
-		)
+		// Limit retained snapshots while keeping invalidations and flush barriers in FIFO order.
+		private val WRITE_SLOTS = Semaphore(4096)
+		private val WRITER = Executors.newSingleThreadExecutor { task ->
+			Thread(task, "NeoPathfinder-TerrainCache").apply {
+				isDaemon = true
+				priority = Thread.MIN_PRIORITY
+				writerThread = this
+			}
+		}
 
 		fun forWorld(world: ClientLevel): TerrainDiskCache? {
 			val directory = directoryOf(world) ?: return null
@@ -482,7 +500,8 @@ internal class TerrainDiskCache(
 			shared[key]?.let { return it }
 			val created = try {
 				TerrainDiskCache(directory, world.minSectionY, world.sectionsCount)
-			} catch (_: Throwable) {
+			} catch (error: Exception) {
+				LOG.warn("Terrain cache operation failed in $directory", error)
 				return null
 			}
 			return shared.putIfAbsent(key, created) ?: created

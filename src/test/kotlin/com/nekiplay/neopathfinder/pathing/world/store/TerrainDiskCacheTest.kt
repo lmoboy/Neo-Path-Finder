@@ -23,4 +23,22 @@ class TerrainDiskCacheTest {
 			assertNotNull(it.loadChunk(-2, 33))
 		}
 	}
+
+	@Test
+	fun invalidationSurvivesPendingWritesAndSaturation() {
+		open().use {
+			it.store(0, 0, arrayOfNulls(24))
+			it.invalidate(0, 0)
+			it.flush()
+			assertFalse(it.hasChunk(0, 0))
+			it.store(1, 0, arrayOfNulls(24))
+		}
+		TerrainDiskCache(folder.root.toPath(), -4, 24, 1, java.util.concurrent.Semaphore(0)).use {
+			it.store(1, 0, arrayOfNulls(24))
+		}
+		open().use {
+			assertFalse(it.hasChunk(0, 0))
+			assertFalse(it.hasChunk(1, 0))
+		}
+	}
 }
