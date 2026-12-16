@@ -206,6 +206,18 @@ own modules (`player`, `world`) keep the dot form.
 - `src/test` runs JUnit tests against pure engine logic. There is no in-game oracle test
   harness yet.
 
+## Profile coarse planning
+
+```sh
+NEOPATH_PROFILE_RUNS=6 ./gradlew test --rerun --tests '*CoarsePlannerTest' --info
+```
+
+The test plans an 8-block route and repeats a 256-block route on flat terrain.
+Each run creates a planner and verifies that a second repair needs no expansions.
+The test logs repair time, route extraction time, nodes per second and total JVM
+heap usage. Compare warm runs on the same machine. These measurements exclude
+terrain capture and trajectory execution.
+
 ## Known limitations
 
 - Vanilla physics constants live in `src/main/kotlin/com/nekiplay/neopathfinder/pathing/physics/Vanilla.kt`

@@ -37,7 +37,7 @@ object MoveLibraryPrewarm {
 		planner.routePlan(snapshotRevision = 1L)
 	}
 
-	private class WarmFlatView : CoarseVoxelView {
+	internal class WarmFlatView : CoarseVoxelView {
 		override fun voxel(x: Int, y: Int, z: Int): CoarseVoxel =
 			if (y <= -1) CoarseVoxel.FULL_BLOCK else CoarseVoxel.AIR
 

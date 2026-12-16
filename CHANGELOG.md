@@ -42,6 +42,7 @@ which are not part of this pathfinder-only build. They have been removed.
   inputs at the boundary as well.
 
 ### Tests
+- Measure flat route planning and verify search reuse.
 - Cover jump cooldown and landing replay.
 
 ### Performance and caching
