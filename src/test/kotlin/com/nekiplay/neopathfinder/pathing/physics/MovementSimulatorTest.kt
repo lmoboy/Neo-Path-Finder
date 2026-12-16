@@ -1,0 +1,46 @@
+package com.nekiplay.neopathfinder.pathing.physics
+
+import com.lambda.interaction.managers.rotating.Rotation
+import net.minecraft.core.BlockPos
+import net.minecraft.world.phys.AABB
+import net.minecraft.world.phys.Vec3
+import org.junit.Assert.*
+import org.junit.Test
+
+class MovementSimulatorTest {
+	private val profile = PlayerPhysicsProfile(0.1, 0.3, 0.08, 0.42, 0.6, 0.0, false, 0.6, 1.8)
+	private val start = MovementSimulationState.synthetic(profile, Vec3.ZERO, Rotation.ZERO)
+	private val jump = MovementSimulationInput(jump = true)
+
+	private object Floor : SimulationEnvironment {
+		override fun slipperiness(pos: BlockPos) = 0.6
+		override fun velocityMultiplier(pos: BlockPos) = 1.0
+		override fun jumpVelocityMultiplier(pos: BlockPos) = 1.0
+		override fun isFenceLike(pos: BlockPos) = false
+		override fun isSpaceEmpty(box: AABB) = box.minY >= 0
+		override fun findSupportingBlockPos(box: AABB, entityPos: Vec3) =
+			if (box.minY <= 0) BlockPos(0, -1, 0) else null
+		override fun adjustMovementForCollisions(movement: Vec3, boundingBox: AABB, onGround: Boolean, stepHeight: Double) =
+			Vec3(movement.x, maxOf(movement.y, -boundingBox.minY), movement.z)
+	}
+
+	@Test
+	fun cooldownBlocksImmediateJump() {
+		val ready = MovementSimulator(profile, Floor, start)
+		val waiting = MovementSimulator(profile, Floor, start.copy(jumpingCooldown = 3))
+		assertEquals(0.42, ready.tickMovement(jump).position.y, 1e-6)
+		assertEquals(0.0, waiting.tickMovement(jump).position.y, 1e-6)
+	}
+
+	@Test
+	fun replayFromApexMatchesOriginalLanding() {
+		val simulator = MovementSimulator(profile, Floor, start)
+		val frames = List(16) { simulator.tickMovement(if (it == 0) jump else MovementSimulationInput()) }
+		val apex = frames.indices.maxBy { frames[it].position.y }
+		assertEquals(1.2522, frames[apex].position.y, 0.001)
+		val replay = MovementSimulator(profile, Floor, frames[apex])
+		for (expected in frames.drop(apex + 1)) assertEquals(expected, replay.tickMovement(MovementSimulationInput()))
+		assertTrue(frames.last().onGround)
+		assertEquals(0.0, frames.last().position.y, 1e-6)
+	}
+}

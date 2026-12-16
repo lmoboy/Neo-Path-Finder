@@ -40,6 +40,9 @@ which are not part of this pathfinder-only build. They have been removed.
 - `PathAPI.setRotationMode(String)` and `setRotationProfile(RotationConfig)` validate their
   inputs at the boundary as well.
 
+### Tests
+- Cover jump cooldown and landing replay.
+
 ### Performance and caching
 - Added a persistent per-server, per-world, per-dimension chunk cache in
   `TerrainDiskCache`. Planner snapshots are written asynchronously to compressed binary
