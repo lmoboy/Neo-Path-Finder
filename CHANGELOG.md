@@ -36,6 +36,24 @@ which are not part of this pathfinder-only build. They have been removed.
 - `PathAPI.setRotationMode(String)` and `setRotationProfile(RotationConfig)` validate their
   inputs at the boundary as well.
 
+### Performance and caching
+- Added a persistent per-server, per-world, per-dimension chunk cache in
+  `TerrainDiskCache`. Planner snapshots are written asynchronously to compressed binary
+  region files and loaded back on later sessions, including for unloaded remembered
+  terrain.
+- Prewarmed the default move library, stamp layout, bounce index, and a synthetic coarse
+  plan at client startup.
+- Removed the corner-drift log spam and the default 200 ms bootstrap publication delay.
+- Snapshot prewarming now covers the corridor with anisotropic margins and section
+  budgets, eliminating client-thread snapshot stalls during terrain setup.
+- Restarted planning capture immediately when the player has been at rest since the
+  previous tick, and parked the journey on stop so follow-up requests reuse the coarse
+  route and terrain snapshots.
+- Corridor-filtered frontier anchors to the start-to-goal path area.
+- Certified trajectories are cached on a parked journey and reused for identical
+  follow-up requests when terrain revision, obstacle cells, configuration, and start
+  state match.
+
 ### Changes
 - `MixinDeltaTimer` now only caps catch-up ticks while a pathing session is active.
 - Removed dead legacy rotation, keybind, strafe, render, tick-watch, and egress classes

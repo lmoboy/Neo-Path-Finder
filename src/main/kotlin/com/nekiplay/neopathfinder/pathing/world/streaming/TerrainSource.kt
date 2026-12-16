@@ -1,5 +1,6 @@
 package com.nekiplay.neopathfinder.pathing.world.streaming
 
+import com.nekiplay.neopathfinder.pathing.core.Stance
 import com.nekiplay.neopathfinder.pathing.world.snapshot.BlockPhysicsTable
 import com.nekiplay.neopathfinder.pathing.world.snapshot.ImmutableSnapshotSection
 import com.nekiplay.neopathfinder.pathing.world.snapshot.SnapshotBlockPhysics
@@ -43,6 +44,8 @@ internal interface TerrainSource {
 	fun admits(chunkX: Int, chunkZ: Int): Boolean = true
 
 	fun admissions(admit: (chunkX: Int, chunkZ: Int) -> Unit) {}
+
+	fun prewarm(stances: List<Stance>, marginX: Int, marginZ: Int) {}
 
 	companion object {
 		val NO_CELLS = LongArray(0)

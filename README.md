@@ -9,7 +9,8 @@ configurable rotation handling.
 
 - `com.nekiplay.neopathfinder.pathing` — the pathing engine:
   - `world/` — live chunk snapshots, immutable section snapshots, terrain journaling,
-    optional Baritone `.bcr` chunk cache reuse, and terrain stores.
+    optional Baritone `.bcr` chunk cache reuse, terrain stores, and a persistent chunk
+    cache under `neopathfinder/cache/terrain-cache`.
   - `coarse/` — coarse graph planner, D* Lite style repair search, value field, and
     movement template library.
   - `actions/`, `physics/`, `rollout/`, `search/` — trajectory search, vanilla movement
@@ -61,6 +62,24 @@ The old macro, HUD, config UI, and graph editor features are not part of this bu
 Coordinates accept absolute integers or relative `~` and `~n` tokens. Turn speeds,
 accelerations, and noise are in degrees per tick, degrees per tick squared, and degrees
 per tick respectively.
+
+## Terrain cache
+
+Chunks copied for planning are written asynchronously to a versioned binary cache
+under `neopathfinder/cache/terrain-cache/v1/dv<dataVersion>/` and loaded again on later
+sessions, so planning can use remembered terrain without waiting for a live chunk copy.
+
+- Singleplayer worlds use `singleplayer/<save>-<seed>/<dimension>_y<minY>_h<height>/`.
+- Servers use `servers/<address-hash>/<world>/<dimension>_y<minY>_h<height>/`, where the
+  world folder records the login/respawn seed, flat flag, and sea level. Realms use the
+  same layout under `realms/`. Different dimensions, heights, and reported worlds on the
+  same server therefore keep separate caches.
+- Chunk files are region files with a small binary index and compressed section payloads.
+- A parked journey also keeps its latest certified trajectory, so an identical follow-up
+  request can start immediately while normal live planning continues in the background.
+- Live chunks are always read from the live world and refresh the cache. Block changes
+  and newly loaded chunks invalidate cached entries, and cached chunks are replaced when
+  the server sends live data. Writes are deduplicated and capped per world scope.
 
 ## Rotation modes and profiles
 
@@ -195,7 +214,10 @@ own modules (`player`, `world`) keep the dot form.
 - Terrain derivation on planner threads uses client-thread copies of chunk sections rather
   than live chunk storage. Snapshot requests are batched per 3x3 chunk neighborhood and
   cached with invalidation on block changes and chunk reloads, so a client thread stall can
-  still delay a snapshot request until its timeout.
+  still delay a live snapshot request until its timeout. Cached disk chunks can serve
+  unloaded areas as remembered terrain, but a server that sends no distinguishing seed for
+  multiple worlds in the same dimension cannot separate those worlds on disk; cached
+  chunks are refreshed when live chunks arrive.
 - The mod packages no oracle/replay regression suite for full path planning; only the pure
   logic unit tests and dev-client smoke checks are present.
 

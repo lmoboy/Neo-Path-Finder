@@ -76,13 +76,19 @@ internal class CoarsePlanningState(
 			?: planner.resynchronizedRoutePlan(snapshotRevision, cancelled = cancelled, maxExpansions = maxExpansions)
 	}
 
-	private companion object {
+	internal companion object {
 		const val MEMORY_LOOKAHEAD_BLOCKS = 640
 
 		const val CACHED_LIBRARIES = 4
 
 		val libraries = object : LinkedHashMap<SimpleMoveOptions, SimpleMoveLibrary>(CACHED_LIBRARIES, 0.75f, true) {
 			override fun removeEldestEntry(eldest: MutableMap.MutableEntry<SimpleMoveOptions, SimpleMoveLibrary>): Boolean = size > CACHED_LIBRARIES
+		}
+
+		fun prewarm(options: SimpleMoveOptions) {
+			val built = libraryFor(options)
+			built.stampLayout
+			built.bounceIndex
 		}
 
 		fun libraryFor(options: SimpleMoveOptions): SimpleMoveLibrary = synchronized(libraries) {

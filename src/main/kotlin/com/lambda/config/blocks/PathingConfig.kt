@@ -87,7 +87,7 @@ object DefaultPathingConfig : PathingConfig {
 	override var horizonCommitFrames = 20
 	override var coarseExpansionBudget = 1_000_000
 	override var windowExpansionBudget = 120_000
-	override var bootstrapDelayMillis = 200
+	override var bootstrapDelayMillis = 0
 	override var plannerThreads = 4
 	override var improverThreads = 8
 

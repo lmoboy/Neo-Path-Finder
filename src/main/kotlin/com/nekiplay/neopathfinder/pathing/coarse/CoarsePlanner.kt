@@ -44,7 +44,7 @@ class CoarsePlanner(
 
 	private val momentum = MomentumRules(moves.templates)
 
-	private val anchors = FrontierIndex(view, moves, goalStance, ::updateAnchorEdges)
+	private val anchors = FrontierIndex(view, moves, start, goalStance, ::updateAnchorEdges)
 
 	private var goalKnown = FrontierAnchors.goalResolved(view, goalStance)
 

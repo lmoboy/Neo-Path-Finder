@@ -1,6 +1,8 @@
 package com.nekiplay.neopathfinder.pathing.session
 
+import com.lambda.config.blocks.DefaultPathingConfig
 import com.lambda.config.blocks.PathingConfig
+import com.nekiplay.neopathfinder.pathing.physics.FallLimits
 import com.lambda.interaction.managers.rotating.MouseHand
 import com.lambda.interaction.managers.rotating.MouseLook
 import com.nekiplay.neopathfinder.pathing.actions.CoarseMoveRates
@@ -69,6 +71,30 @@ internal fun resolveGoalStance(player: LocalPlayer, goal: Stance): Stance {
 	return if (surface > 0.0 && surface <= CoarseMoveRates.FREE_STEP_RISE) {
 		goal.offset(0, 1, 0)
 	} else goal
+}
+
+internal fun defaultStartupMoveOptions(): SimpleMoveOptions {
+	val config = DefaultPathingConfig
+	val airReserve = (Vanilla.MAX_AIR - (config.diveSeconds * Vanilla.TICKS_PER_SECOND).roundToInt()).coerceIn(0, Vanilla.MAX_AIR - 1)
+	val sprints = config.allowSprint && !config.saveFood
+	return SimpleMoveOptions(
+		maxWalkOffDepth = SimpleMoveOptions.FULL_WALK_OFF_DEPTH,
+		maxDropSpan = SimpleMoveOptions.FULL_DROP_SPAN,
+		allowClimbing = config.allowClimbing,
+		allowSwimming = config.allowSwimming,
+		allowDiving = config.allowDiving,
+		maxJumpSpan = config.maxJumpSpan,
+		maxJumpDrop = SimpleMoveOptions.FULL_JUMP_DROP,
+		allowSlimeBounces = config.allowSlimeBounces,
+		maxBounceDrop = config.maxBounceDrop,
+		allowNeoJumps = config.allowNeoJumps && sprints,
+		fallLimits = FallLimits(),
+		hazards = config.hazards,
+		avoidMobs = config.avoidMobs,
+		airReserve = airReserve,
+		jumpPenaltyTicks = if (config.saveFood) SAVE_FOOD_JUMP_TICKS else 0.0,
+		frontierTicksPerBlock = config.frontierTicksPerBlock,
+	)
 }
 
 private const val UNLIMITED_FALL_DAMAGE = 100_000

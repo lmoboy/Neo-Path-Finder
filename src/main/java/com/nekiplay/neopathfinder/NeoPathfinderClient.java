@@ -30,6 +30,7 @@ public class NeoPathfinderClient implements ClientModInitializer {
     public void onInitializeClient() {
         instance = this;
         Logger.sendLog("Initializing NeoPathfinder (pathfinder-only)...");
+        com.nekiplay.neopathfinder.pathing.coarse.MoveLibraryPrewarm.startDefault();
 
         // Ported engine event bus: tick / chunk / disconnect hooks.
         ClientTickEvents.START_CLIENT_TICK.register(client -> EventFlow.INSTANCE.post(TickEvent.Pre.INSTANCE));
@@ -52,4 +53,5 @@ public class NeoPathfinderClient implements ClientModInitializer {
 
         Logger.sendLog("NeoPathfinder initialized!");
     }
+
 }

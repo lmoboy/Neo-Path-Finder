@@ -130,6 +130,18 @@ internal class PlanningLauncher(private val walk: PathingSession) {
 			walk.journey?.cancel()
 			PlanningJourney.open(preparation, player).also { walk.journey = it }
 		}
+		val cached = if (walk.rehearsal == null) currentJourney.cachedPlan(preparation) else null
+		if (cached != null && with(walk.alignment) { startDrift(cached) <= AlignmentController.START_DRIFT_TOLERANCE }) {
+			val path = cached.copy(planMillis = System.currentTimeMillis() - preparation.startedMillis, publicationSequence = 1)
+			PlanningDebugChannel.publishRoute(path.route)
+			with(walk.admission) { begin(path) }
+			if (walk.state is State.Executing || walk.state is State.Aligning) {
+				launch(session, preparation, currentJourney, resumed)
+				walk.advanceWorld()
+				return
+			}
+			currentJourney.forgetPlan()
+		}
 		launch(session, preparation, currentJourney, resumed)
 		walk.advanceWorld()
 	}
@@ -313,6 +325,7 @@ internal class PlanningLauncher(private val walk: PathingSession) {
 			return
 		}
 		if (session !== current) return
+		session.preparation?.let { preparation -> walk.journey?.rememberPlan(preparation, path) }
 		when {
 			walk.replay != null && running -> with(walk.admission) { adopt(path) }
 			walk.replay == null && walk.alignment.pendingPath != null -> walk.alignment.beginAligning(path)
@@ -330,6 +343,7 @@ internal class PlanningLauncher(private val walk: PathingSession) {
 
 	private fun SafeContext.launch(session: PlanningSession, preparation: PlanningPreparation, journey: PlanningJourney, resumed: Boolean) {
 		session.launchRevision = journey.world.revision
+		session.preparation = preparation
 		val job = PlanningJob(
 			preparation = preparation,
 			journey = journey,

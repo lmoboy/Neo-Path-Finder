@@ -6,7 +6,7 @@ import com.nekiplay.neopathfinder.pathing.core.MovementId
 
 data class SearchConfig(
 	val maxExpansions: Int = 8000,
-	val safePrefixDelayMillis: Long = 250,
+	val safePrefixDelayMillis: Long = 0,
 	val horizonCommitFrames: Int = 20,
 	val horizonRunwayFrames: Int = 30,
 	val localHorizonFrames: Int = 0,
@@ -50,7 +50,7 @@ data class SearchConfig(
 		const val RUNWAY_FRAMES = 20
 		const val COMMIT_FRAMES = 20
 		const val WINDOW_EXPANSIONS = 120_000
-		const val BOOTSTRAP_DELAY_MILLIS = 200L
+		const val BOOTSTRAP_DELAY_MILLIS = 0L
 
 		private const val WINDOW_COMMITS = 3
 		private const val FINAL_COMMITS = 2

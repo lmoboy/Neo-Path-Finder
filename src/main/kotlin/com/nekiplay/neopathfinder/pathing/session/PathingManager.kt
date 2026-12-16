@@ -93,8 +93,6 @@ object PathingManager : Manager<PathingRequest>(0) {
 	fun cancel() {
 		RotationManager.clear()
 		queuedRequest = null
-		parked?.cancel()
-		parked = null
 		waypointRoute.drop()
 		session?.cancel()
 		com.nekiplay.neopathfinder.util.PacketGate.capCatchUp = false
@@ -181,6 +179,7 @@ object PathingManager : Manager<PathingRequest>(0) {
 			waypointRoute.onChunkUnloaded(pos.x, pos.z, sections)
 		}
 		listen<TickEvent.Pre> {
+			AlignmentController.observe(player)
 			val pending = queuedRequest
 			if (pending != null) {
 				queuedRequest = null

@@ -130,7 +130,9 @@ internal class AlignmentController(private val walk: PathingSession) {
 	fun SafeContext.atRest(): Boolean {
 		val age = player.tickCount
 		if (age != restSampleAge) {
-			previousRestSample = restSample.takeIf { restSampleAge == age - 1 }
+			previousRestSample = restSample?.takeIf { restSampleAge == age - 1 }
+				?: observedPrevious(player, age - 1)
+				?: observed?.takeIf { observedPlayer === player && observedAge == age - 1 }
 			restSample = MovementSimulationState.from(player)
 			restSampleAge = age
 		}
@@ -162,5 +164,30 @@ internal class AlignmentController(private val walk: PathingSession) {
 		private const val HALF_TURN_DEGREES = 180.0
 
 		private const val MIN_TURN_DEGREES_PER_TICK = 1.0
+
+		private var observedPlayer: net.minecraft.client.player.LocalPlayer? = null
+		private var observedAge = Int.MIN_VALUE
+		private var observed: MovementSimulationState? = null
+		private var previousObservedAge = Int.MIN_VALUE
+		private var previousObserved: MovementSimulationState? = null
+
+		fun observe(player: net.minecraft.client.player.LocalPlayer) {
+			if (observedPlayer !== player) {
+				observedPlayer = player
+				observedAge = Int.MIN_VALUE
+				observed = null
+				previousObservedAge = Int.MIN_VALUE
+				previousObserved = null
+			}
+			val age = player.tickCount
+			if (age == observedAge) return
+			previousObservedAge = observedAge
+			previousObserved = observed
+			observedAge = age
+			observed = MovementSimulationState.from(player)
+		}
+
+		private fun observedPrevious(player: net.minecraft.client.player.LocalPlayer, age: Int): MovementSimulationState? =
+			previousObserved.takeIf { observedPlayer === player && previousObservedAge == age }
 	}
 }

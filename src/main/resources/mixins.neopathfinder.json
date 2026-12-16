@@ -15,6 +15,7 @@
     "client.MixinConnection",
     "client.MixinDeltaTimer",
     "client.MixinEntityMovement",
-    "client.MixinLivingEntityJump"
+    "client.MixinLivingEntityJump",
+        "client.MixinClientPacketListener"
   ]
 }

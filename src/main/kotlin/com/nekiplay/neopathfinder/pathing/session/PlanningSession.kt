@@ -11,6 +11,8 @@ internal class PlanningSession(@Volatile private var attached: Boolean = true) :
 
 	var job: PlanningJob? = null
 
+	var preparation: PlanningPreparation? = null
+
 	@Volatile
 	private var executionFrame: Int? = null
 

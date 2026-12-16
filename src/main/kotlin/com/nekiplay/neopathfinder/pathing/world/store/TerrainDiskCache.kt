@@ -1,0 +1,552 @@
+package com.nekiplay.neopathfinder.pathing.world.store
+
+import com.lambda.util.FolderRegistry
+import com.nekiplay.neopathfinder.pathing.core.PathingChunk
+import com.nekiplay.neopathfinder.pathing.world.snapshot.BlockPhysicsTable
+import com.nekiplay.neopathfinder.pathing.world.snapshot.HazardRules
+import com.nekiplay.neopathfinder.pathing.world.streaming.WorldSpawnInfo
+import io.netty.buffer.Unpooled
+import net.minecraft.SharedConstants
+import net.minecraft.client.Minecraft
+import net.minecraft.client.multiplayer.ClientLevel
+import net.minecraft.client.multiplayer.ServerData
+import net.minecraft.network.FriendlyByteBuf
+import net.minecraft.world.level.block.Block
+import net.minecraft.world.level.block.Blocks
+import net.minecraft.world.level.block.state.BlockState
+import net.minecraft.world.level.chunk.PalettedContainer
+import net.minecraft.world.level.chunk.Strategy
+import net.minecraft.world.level.storage.LevelResource
+import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
+import java.io.IOException
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+import java.nio.channels.FileChannel
+import java.nio.file.Files
+import java.nio.file.Path
+import java.nio.file.StandardOpenOption
+import java.util.Arrays
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.ThreadPoolExecutor
+import java.util.concurrent.TimeUnit
+import java.util.zip.GZIPInputStream
+import java.util.zip.GZIPOutputStream
+
+/**
+ * Persistent chunk-section cache stored per server, world and dimension.
+ *
+ * Chunks are written by a background thread from immutable copies of live
+ * chunk sections. Planner threads can read cached chunks without touching the
+ * client thread or live world storage.
+ */
+internal class TerrainDiskCache private constructor(
+	val directory: Path,
+	private val minSectionY: Int,
+	private val sectionCount: Int,
+) : AutoCloseable {
+	data class DiskChunk(val states: Array<PalettedContainer<BlockState>?>, val flags: Int)
+
+	private val chunksDirectory: Path = directory.resolve("chunks")
+	private val available: MutableSet<Long> = ConcurrentHashMap.newKeySet()
+	private val regions = ConcurrentHashMap<Long, Region>()
+
+	@Volatile
+	private var aggregateFlags = 0
+
+	init {
+		scanDirectory()
+	}
+
+	fun hasChunk(chunkX: Int, chunkZ: Int): Boolean = available.contains(PathingChunk.key(chunkX, chunkZ))
+
+	val flags: Int get() = aggregateFlags
+
+	fun forEachChunk(action: (chunkX: Int, chunkZ: Int) -> Unit) {
+		val iterator = available.iterator()
+		while (iterator.hasNext()) {
+			val key = iterator.next()
+			action(key.toInt(), (key ushr 32).toInt())
+		}
+	}
+
+	fun store(chunkX: Int, chunkZ: Int, states: Array<PalettedContainer<BlockState>?>) {
+		if (states.size != sectionCount) return
+		val copy = states.copyOf()
+		enqueue {
+			val encoded = encode(chunkX, chunkZ, copy)
+			val region = region(chunkX shr REGION_SHIFT, chunkZ shr REGION_SHIFT, create = true) ?: return@enqueue
+			if (!region.write(chunkX, chunkZ, encoded.payload, encoded.flags)) return@enqueue
+			available.add(PathingChunk.key(chunkX, chunkZ))
+			aggregateFlags = aggregateFlags or encoded.flags
+		}
+	}
+
+	fun loadChunk(chunkX: Int, chunkZ: Int): DiskChunk? {
+		val key = PathingChunk.key(chunkX, chunkZ)
+		if (!available.contains(key)) return null
+		val payload = try {
+			region(chunkX shr REGION_SHIFT, chunkZ shr REGION_SHIFT, create = false)?.read(chunkX, chunkZ)
+		} catch (_: Throwable) {
+			null
+		}
+		if (payload == null) {
+			available.remove(key)
+			return null
+		}
+		return try {
+			decode(chunkX, chunkZ, payload)
+		} catch (_: Throwable) {
+			available.remove(key)
+			null
+		}
+	}
+
+	fun invalidate(chunkX: Int, chunkZ: Int) {
+		val key = PathingChunk.key(chunkX, chunkZ)
+		available.remove(key)
+		enqueue {
+			region(chunkX shr REGION_SHIFT, chunkZ shr REGION_SHIFT, create = false)?.delete(chunkX, chunkZ)
+		}
+	}
+
+	fun flush() {
+		if (Thread.currentThread() === writerThread) return
+		try {
+			WRITER.submit {
+				for (region in regions.values) region.force()
+			}.get(2, TimeUnit.SECONDS)
+		} catch (_: Throwable) {
+		}
+	}
+
+	override fun close() {
+		flush()
+	}
+
+	private fun enqueue(task: () -> Unit) {
+		try {
+			WRITER.execute {
+				try {
+					task()
+				} catch (_: Throwable) {
+				}
+			}
+		} catch (_: Throwable) {
+		}
+	}
+
+	private fun region(regionX: Int, regionZ: Int, create: Boolean): Region? {
+		val key = PathingChunk.key(regionX, regionZ)
+		regions[key]?.let { return it }
+		val path = regionPath(regionX, regionZ)
+		if (!create && !Files.isRegularFile(path)) return null
+		val created = Region(regionX, regionZ, path)
+		val existing = regions.putIfAbsent(key, created)
+		if (existing != null) return existing
+		return created
+	}
+
+	private fun regionPath(regionX: Int, regionZ: Int): Path =
+		chunksDirectory.resolve("r.$regionX.$regionZ.bin")
+
+	private fun scanDirectory() {
+		if (!Files.isDirectory(chunksDirectory)) return
+		val files = try {
+			Files.list(chunksDirectory).use { stream ->
+				stream.filter { REGION_FILE.matches(it.fileName.toString()) }.toList()
+			}
+		} catch (_: IOException) {
+			return
+		}
+		if (files.isEmpty()) return
+		var totalBytes = files.sumOf { file -> runCatching { Files.size(file) }.getOrDefault(0L) }
+		if (totalBytes > MAX_SCOPE_BYTES) {
+			val oldest = files.sortedBy { file -> runCatching { Files.getLastModifiedTime(file).toMillis() }.getOrDefault(0L) }
+			for (file in oldest) {
+				if (totalBytes <= PRUNE_TARGET_BYTES) break
+				val size = runCatching { Files.size(file) }.getOrDefault(0L)
+				if (runCatching { Files.deleteIfExists(file) }.getOrDefault(false)) totalBytes -= size
+			}
+		}
+		for (file in files) {
+			if (!Files.isRegularFile(file)) continue
+			val index = readIndex(file) ?: continue
+			val regionX = index.regionX
+			val regionZ = index.regionZ
+			for (slot in 0 until REGION_CHUNKS) {
+				if (index.offsets[slot] == 0 || index.lengths[slot] <= 0) continue
+				val chunkX = (regionX shl REGION_SHIFT) + (slot ushr REGION_SHIFT)
+				val chunkZ = (regionZ shl REGION_SHIFT) + (slot and REGION_MASK)
+				available.add(PathingChunk.key(chunkX, chunkZ))
+				aggregateFlags = aggregateFlags or (index.flags[slot] and PHYSICS_FLAGS)
+			}
+		}
+	}
+
+	private class RegionIndex(
+		val regionX: Int,
+		val regionZ: Int,
+		val offsets: IntArray,
+		val lengths: IntArray,
+		val flags: IntArray,
+	)
+
+	private fun readIndex(path: Path): RegionIndex? = try {
+		FileChannel.open(path, StandardOpenOption.READ).use { channel ->
+			if (channel.size() < DATA_OFFSET) return null
+			val buffer = ByteBuffer.allocate(DATA_OFFSET).order(ByteOrder.LITTLE_ENDIAN)
+			readFully(channel, buffer, 0L)
+			buffer.flip()
+			val magic = buffer.int
+			val version = buffer.int
+			val dataVersion = buffer.int
+			val minY = buffer.int
+			val sections = buffer.int
+			val regionX = buffer.int
+			val regionZ = buffer.int
+			if (magic != MAGIC || version != FORMAT_VERSION || dataVersion != DATA_VERSION ||
+				minY != minSectionY || sections != sectionCount
+			) return null
+			val expectedName = REGION_FILE.matchEntire(path.fileName.toString()) ?: return null
+			if (expectedName.groupValues[1].toIntOrNull() != regionX || expectedName.groupValues[2].toIntOrNull() != regionZ) return null
+			val offsets = IntArray(REGION_CHUNKS)
+			val lengths = IntArray(REGION_CHUNKS)
+			val flags = IntArray(REGION_CHUNKS)
+			for (slot in 0 until REGION_CHUNKS) {
+				offsets[slot] = buffer.int
+				lengths[slot] = buffer.int
+				flags[slot] = buffer.int
+			}
+			RegionIndex(regionX, regionZ, offsets, lengths, flags)
+		}
+	} catch (_: Throwable) {
+		null
+	}
+
+	private inner class Region(private val regionX: Int, private val regionZ: Int, private val path: Path) {
+		private var channel: FileChannel? = null
+		private var writable = false
+		private var loaded = false
+		private val offsets = IntArray(REGION_CHUNKS)
+		private val lengths = IntArray(REGION_CHUNKS)
+		private val chunkFlags = IntArray(REGION_CHUNKS)
+		private var end = DATA_OFFSET
+
+		@Synchronized
+		fun read(chunkX: Int, chunkZ: Int): ByteArray? {
+			if (!ensure(write = false)) return null
+			val slot = slot(chunkX, chunkZ)
+			val offset = offsets[slot]
+			val length = lengths[slot]
+			if (offset == 0 || length <= 0) return null
+			val buffer = ByteBuffer.allocate(length)
+			val current = channel ?: return null
+			readFully(current, buffer, offset.toLong())
+			return buffer.array()
+		}
+
+		@Synchronized
+		fun write(chunkX: Int, chunkZ: Int, payload: ByteArray, flags: Int): Boolean {
+			if (!ensure(write = true)) return false
+			val current = channel ?: return false
+			val slot = slot(chunkX, chunkZ)
+			if (payload.size <= 0) return false
+			val normalized = flags and PHYSICS_FLAGS
+			val existingOffset = offsets[slot]
+			val existingLength = lengths[slot]
+			if (existingOffset != 0 && existingLength == payload.size) {
+				val existing = ByteBuffer.allocate(existingLength)
+				readFully(current, existing, existingOffset.toLong())
+				if (Arrays.equals(existing.array(), payload)) {
+					if (chunkFlags[slot] != normalized) {
+						chunkFlags[slot] = normalized
+						writeIndexEntry(current, slot)
+					}
+					return true
+				}
+			}
+			val offset = end
+			writeFully(current, ByteBuffer.wrap(payload), offset.toLong())
+			offsets[slot] = offset
+			lengths[slot] = payload.size
+			chunkFlags[slot] = normalized
+			end = offset + payload.size
+			writeIndexEntry(current, slot)
+			return true
+		}
+
+		@Synchronized
+		fun delete(chunkX: Int, chunkZ: Int) {
+			if (!Files.isRegularFile(path)) return
+			if (!ensure(write = true)) return
+			val current = channel ?: return
+			val slot = slot(chunkX, chunkZ)
+			if (offsets[slot] == 0 && lengths[slot] == 0) return
+			offsets[slot] = 0
+			lengths[slot] = 0
+			chunkFlags[slot] = 0
+			writeIndexEntry(current, slot)
+		}
+
+		@Synchronized
+		fun force() {
+			try {
+				channel?.force(false)
+			} catch (_: Throwable) {
+			}
+		}
+
+		private fun ensure(write: Boolean): Boolean {
+			val current = channel
+			if (loaded && current != null && current.isOpen && (!write || writable)) return true
+			if (!write && !Files.isRegularFile(path)) return false
+			val index = if (!write || (Files.isRegularFile(path) && Files.size(path) >= DATA_OFFSET)) readIndex(path) else null
+			try {
+				current?.close()
+			} catch (_: Throwable) {
+			}
+			channel = if (write) {
+				Files.createDirectories(chunksDirectory)
+				FileChannel.open(path, StandardOpenOption.CREATE, StandardOpenOption.READ, StandardOpenOption.WRITE)
+			} else {
+				FileChannel.open(path, StandardOpenOption.READ)
+			}
+			writable = write
+			if (index != null) {
+				index.offsets.copyInto(offsets)
+				index.lengths.copyInto(lengths)
+				index.flags.copyInto(chunkFlags)
+				end = maxOf(DATA_OFFSET.toLong(), Files.size(path)).toInt()
+				loaded = true
+				return true
+			}
+			if (!write) {
+				loaded = false
+				return false
+			}
+			offsets.fill(0)
+			lengths.fill(0)
+			chunkFlags.fill(0)
+			end = DATA_OFFSET
+			val header = ByteBuffer.allocate(DATA_OFFSET).order(ByteOrder.LITTLE_ENDIAN)
+			header.putInt(MAGIC)
+			header.putInt(FORMAT_VERSION)
+			header.putInt(DATA_VERSION)
+			header.putInt(minSectionY)
+			header.putInt(sectionCount)
+			header.putInt(regionX)
+			header.putInt(regionZ)
+			header.putInt(0)
+			header.position(0)
+			writeFully(channel!!, header, 0L)
+			channel?.truncate(DATA_OFFSET.toLong())
+			loaded = true
+			return true
+		}
+
+		private fun writeIndexEntry(current: FileChannel, slot: Int) {
+			val buffer = ByteBuffer.allocate(INDEX_ENTRY_BYTES).order(ByteOrder.LITTLE_ENDIAN)
+			buffer.putInt(offsets[slot])
+			buffer.putInt(lengths[slot])
+			buffer.putInt(chunkFlags[slot])
+			buffer.flip()
+			writeFully(current, buffer, (HEADER_BYTES + slot * INDEX_ENTRY_BYTES).toLong())
+		}
+
+		private fun slot(chunkX: Int, chunkZ: Int): Int =
+			((chunkX and REGION_MASK) shl REGION_SHIFT) or (chunkZ and REGION_MASK)
+	}
+
+	private class EncodedChunk(val payload: ByteArray, val flags: Int)
+
+	private fun encode(chunkX: Int, chunkZ: Int, states: Array<PalettedContainer<BlockState>?>): EncodedChunk {
+		val raw = FriendlyByteBuf(Unpooled.buffer(256))
+		var flags = 0
+		val table = FLAG_TABLE
+		val present = states.count { it != null }
+		try {
+			raw.writeInt(chunkX)
+			raw.writeInt(chunkZ)
+			raw.writeVarInt(present)
+			for (index in states.indices) {
+				val container = states[index] ?: continue
+				raw.writeVarInt(index)
+				val palette = container.data.palette()
+				if (palette.size > PALETTE_SCAN_LIMIT) {
+					flags = BlockPhysicsTable.ALL
+				} else if (flags != BlockPhysicsTable.ALL) {
+					for (id in 0 until palette.size) flags = flags or table.entry(palette.valueFor(id)).flags
+				}
+				val section = FriendlyByteBuf(Unpooled.buffer(256))
+				container.write(section)
+				val size = section.readableBytes()
+				val bytes = ByteArray(size)
+				section.readBytes(bytes)
+				section.release()
+				raw.writeByteArray(bytes)
+			}
+			val rawBytes = ByteArray(raw.readableBytes())
+			raw.readBytes(rawBytes)
+			val payload = compress(rawBytes)
+			return EncodedChunk(payload, flags)
+		} finally {
+			raw.release()
+		}
+	}
+
+	private fun decode(chunkX: Int, chunkZ: Int, payload: ByteArray): DiskChunk {
+		val bytes = decompress(payload)
+		val buffer = FriendlyByteBuf(Unpooled.wrappedBuffer(bytes))
+		try {
+			val storedX = buffer.readInt()
+			val storedZ = buffer.readInt()
+			if (storedX != chunkX || storedZ != chunkZ) throw IOException("chunk coordinate mismatch")
+			val present = buffer.readVarInt()
+			if (present !in 0..sectionCount) throw IOException("invalid section count")
+			val states = arrayOfNulls<PalettedContainer<BlockState>>(sectionCount)
+			repeat(present) {
+				val index = buffer.readVarInt()
+				if (index !in 0 until sectionCount) throw IOException("invalid section index")
+				val sectionBytes = buffer.readByteArray(MAX_SECTION_BYTES)
+				val section = FriendlyByteBuf(Unpooled.wrappedBuffer(sectionBytes))
+				try {
+					val container = PalettedContainer(Blocks.AIR.defaultBlockState(), STRATEGY)
+					container.read(section)
+					if (section.readableBytes() != 0) throw IOException("trailing section data")
+					states[index] = container
+				} finally {
+					section.release()
+				}
+			}
+			if (buffer.readableBytes() != 0) throw IOException("trailing chunk data")
+			var flags = 0
+			val table = FLAG_TABLE
+			for (container in states) {
+				if (container == null) continue
+				val palette = container.data.palette()
+				if (palette.size > PALETTE_SCAN_LIMIT) {
+					flags = BlockPhysicsTable.ALL
+					break
+				}
+				for (id in 0 until palette.size) flags = flags or table.entry(palette.valueFor(id)).flags
+			}
+			return DiskChunk(states, flags)
+		} finally {
+			buffer.release()
+		}
+	}
+
+	companion object {
+		private const val MAGIC = 0x4E504343
+		private const val FORMAT_VERSION = 1
+		private const val REGION_SHIFT = 5
+		private const val REGION_MASK = (1 shl REGION_SHIFT) - 1
+		private const val REGION_CHUNKS = 1 shl (REGION_SHIFT * 2)
+		private const val HEADER_BYTES = 32
+		private const val INDEX_ENTRY_BYTES = 12
+		private const val DATA_OFFSET = HEADER_BYTES + REGION_CHUNKS * INDEX_ENTRY_BYTES
+		private const val PHYSICS_FLAGS = BlockPhysicsTable.BOUNCY or BlockPhysicsTable.WATER or BlockPhysicsTable.BUBBLES or
+				BlockPhysicsTable.HOT or BlockPhysicsTable.HONEY or BlockPhysicsTable.SOFT
+		private const val PALETTE_SCAN_LIMIT = 256
+		private const val MAX_SECTION_BYTES = 1 shl 20
+		private const val MAX_SCOPE_BYTES = 512L * 1024 * 1024
+		private const val PRUNE_TARGET_BYTES = 384L * 1024 * 1024
+		private val REGION_FILE = Regex("""r\.(-?\d+)\.(-?\d+)\.bin""")
+
+		private val STRATEGY: Strategy<BlockState> = Strategy.createForBlockStates(Block.BLOCK_STATE_REGISTRY)
+		private val FLAG_TABLE = BlockPhysicsTable.of(HazardRules.AVOID_ALL)
+
+		private val shared = ConcurrentHashMap<String, TerrainDiskCache>()
+
+		private val DATA_VERSION: Int = SharedConstants.getCurrentVersion().dataVersion().version()
+
+		@Volatile
+		private var writerThread: Thread? = null
+
+		private val WRITER: ThreadPoolExecutor = ThreadPoolExecutor(
+			1, 1, 0L, TimeUnit.MILLISECONDS, LinkedBlockingQueue(4096),
+			{ task ->
+				Thread(task, "NeoPathfinder-TerrainCache").apply {
+					isDaemon = true
+					priority = Thread.MIN_PRIORITY
+					writerThread = this
+				}
+			},
+			ThreadPoolExecutor.DiscardPolicy(),
+		)
+
+		fun forWorld(world: ClientLevel): TerrainDiskCache? {
+			val directory = directoryOf(world) ?: return null
+			val key = directory.toString()
+			shared[key]?.let { return it }
+			val created = try {
+				TerrainDiskCache(directory, world.minSectionY, world.sectionsCount)
+			} catch (_: Throwable) {
+				return null
+			}
+			return shared.putIfAbsent(key, created) ?: created
+		}
+
+		private fun directoryOf(world: ClientLevel): Path? {
+			val client = Minecraft.getInstance()
+			val dimension = world.dimension().identifier()
+			val dimensionFolder = TerrainCacheLayout.dimensionFolder(dimension.namespace, dimension.path, world.minY, world.height)
+			val root = FolderRegistry.cache
+				.resolve("terrain-cache")
+				.resolve("v$FORMAT_VERSION")
+				.resolve("dv$DATA_VERSION")
+			val singleplayer = client.singleplayerServer
+			if (singleplayer != null) {
+				val save = runCatching { singleplayer.getWorldPath(LevelResource.ROOT).normalize() }.getOrNull() ?: return null
+				val name = save.fileName?.toString() ?: "world"
+				val seed = runCatching { singleplayer.overworld().seed }.getOrDefault(0L)
+				return root.resolve("singleplayer").resolve(TerrainCacheLayout.singleplayerFolder(name, seed)).resolve(dimensionFolder)
+			}
+			val server = client.currentServer ?: return null
+			val kind = if (server.isRealm()) "realms" else "servers"
+			return root.resolve(kind)
+				.resolve(TerrainCacheLayout.serverFolder(server.ip, server.name))
+				.resolve(TerrainCacheLayout.worldFolder(WorldSpawnInfo.known, WorldSpawnInfo.seed, WorldSpawnInfo.flat, WorldSpawnInfo.seaLevel))
+				.resolve(dimensionFolder)
+		}
+
+		private fun compress(bytes: ByteArray): ByteArray {
+			if (bytes.size < 128) return byteArrayOf(0) + bytes
+			val compressed = ByteArrayOutputStream(bytes.size / 2 + 32).use { output ->
+				GZIPOutputStream(output).use { gzip -> gzip.write(bytes) }
+				output.toByteArray()
+			}
+			return if (compressed.size + 16 < bytes.size) byteArrayOf(1) + compressed else byteArrayOf(0) + bytes
+		}
+
+		private fun decompress(payload: ByteArray): ByteArray {
+			if (payload.isEmpty()) throw IOException("empty chunk payload")
+			return when (payload[0].toInt()) {
+				0 -> payload.copyOfRange(1, payload.size)
+				1 -> GZIPInputStream(ByteArrayInputStream(payload, 1, payload.size - 1)).use { it.readBytes() }
+				else -> throw IOException("unknown chunk compression")
+			}
+		}
+
+		private fun readFully(channel: FileChannel, buffer: ByteBuffer, position: Long) {
+			var offset = position
+			while (buffer.hasRemaining()) {
+				val read = channel.read(buffer, offset)
+				if (read <= 0) throw IOException("unexpected end of cache file")
+				offset += read
+			}
+			buffer.flip()
+		}
+
+		private fun writeFully(channel: FileChannel, buffer: ByteBuffer, position: Long) {
+			var offset = position
+			while (buffer.hasRemaining()) {
+				val written = channel.write(buffer, offset)
+				if (written <= 0) throw IOException("could not write cache file")
+				offset += written
+			}
+		}
+	}
+}

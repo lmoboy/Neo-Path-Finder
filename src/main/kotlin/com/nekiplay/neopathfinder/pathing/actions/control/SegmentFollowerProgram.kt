@@ -1,6 +1,5 @@
 package com.nekiplay.neopathfinder.pathing.actions.control
 
-import com.lambda.Lambda.LOG
 import com.lambda.interaction.managers.rotating.Rotation
 import com.nekiplay.neopathfinder.pathing.actions.ControlProgram
 import com.nekiplay.neopathfinder.pathing.actions.MotionConstraints
@@ -33,9 +32,6 @@ private const val SHARP_TURN_DEGREES = 45.0
 /** Bend at a node that counts as a corner: below it the walk cuts, at or above it aims at the node. */
 private const val CORNER_TURN_DEGREES = 25.0
 
-/** Warn once when the body is this far off the line into a corner node. */
-private const val CORNER_DRIFT_REPORT_BLOCKS = 0.35
-
 /** Bend above which the walk starts braking; at sprint even a small one needs the arc. */
 private const val CORNER_BRAKE_DEGREES = 8.0
 
@@ -50,9 +46,6 @@ private const val CORNER_REACH_BLOCKS = 0.15
 
 /** Never crawl slower than this on the approach, or the walk reads as stop-and-go. */
 private const val CORNER_MIN_FORWARD = 0.15
-
-/** Only corner nodes this close to the body are worth a drift warning (keeps the log quiet). */
-private const val OVERSHOOT_REPORT_BLOCKS = 1.5
 
 /** Vanilla ground friction: 0.91 drag times the default 0.6 slipperiness. */
 private const val GROUND_FRICTION = 0.91 * 0.6
@@ -81,7 +74,6 @@ internal class SegmentFollowerProgram(
 	private var via: HorizontalPoint? = null,
 ) : ControlProgram {
 	private var airborneTicks = 0
-	private var overshootReported = false
 	private val pursuit = PursuitTracker(nodes)
 	private val origin = nodes.first()
 
@@ -116,7 +108,6 @@ internal class SegmentFollowerProgram(
 			desiredYaw = steerYaw(pursuit.targetAlong(aimIndex + 1), observed)
 			yawError = Rotation.wrap(desiredYaw - observed.rotation.yaw)
 		}
-		reportOvershoot(aimIndex, observed)
 		val rotation = if (abs(yawError) < TARGET_DEADBAND_DEGREES) {
 			observed.rotation
 		} else {
@@ -189,26 +180,6 @@ internal class SegmentFollowerProgram(
 		return (maxSpeed / speed).coerceIn(CORNER_MIN_FORWARD, 1.0)
 	}
 
-	/** Warns once per plan when the body has drifted past a corner node it was aiming for. */
-	private fun reportOvershoot(index: Int, observed: MovementSimulationState) {
-		if (overshootReported) return
-		val bend = bendAt(index)
-		if (bend < CORNER_BRAKE_DEGREES) return
-		val node = pursuit.targetAlong(index)
-		val previous = pursuit.targetAlong(index - 1)
-		val length = hypot(node.x - previous.x, node.z - previous.z)
-		if (length <= 1e-6) return
-		if (hypot(node.x - observed.position.x, node.z - observed.position.z) > OVERSHOOT_REPORT_BLOCKS) return
-		if (observed.velocity.horizontalDistance() <= MotionConstraints.STOPPED_SPEED) return
-		// How far the body is from the line it was supposed to walk in on.
-		val drift = abs(
-			(node.x - previous.x) * (previous.z - observed.position.z) -
-				(node.z - previous.z) * (previous.x - observed.position.x),
-		) / length
-		if (drift <= CORNER_DRIFT_REPORT_BLOCKS) return
-		overshootReported = true
-		LOG.warn("Pathing corner drift {}", "%.2f block wide at node %d (bend %.0f°)".format(drift, index, bend))
-	}
 	/**
 	 * Yaw whose input acceleration turns the *velocity* onto [node].
 	 *

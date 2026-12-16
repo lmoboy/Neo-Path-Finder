@@ -148,7 +148,7 @@ class PathingSession internal constructor(
 	fun cancel() {
 		assertClientThread()
 		if (active) dumpEvent("cancel", "cancelled at ${Lambda.mc.player?.blockPosition()} while ${state::class.simpleName}")
-		release()
+		release(park = true)
 		if (state !is State.Complete && state !is State.Failed) state = State.Idle
 	}
 

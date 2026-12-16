@@ -14,6 +14,7 @@ import net.minecraft.core.SectionPos
 internal class FrontierIndex(
 	private val view: CoarseVoxelView,
 	private val moves: SimpleMoveLibrary,
+	private val start: Stance,
 	private val goal: Stance,
 	private val onChange: (Stance, Boolean) -> Unit,
 ) {
@@ -65,7 +66,23 @@ internal class FrontierIndex(
 	fun rebuild() {
 		for (key in costs.keys.toLongArray()) retire(key)
 		refused = FrontierAnchors.refusesOptimism(view, moves, goal)
-		if (!refused) view.forEachKnownSection { section -> refreshSection(section, EVERYWHERE) }
+		if (!refused) view.forEachKnownSection { section -> if (inCorridor(section)) refreshSection(section, EVERYWHERE) }
+	}
+
+	private fun inCorridor(section: Long): Boolean {
+		val sx = (SectionPos.x(section) shl 4) + 8.0
+		val sz = (SectionPos.z(section) shl 4) + 8.0
+		val ax = start.x + 0.5
+		val az = start.z + 0.5
+		val dx = (goal.x - start.x).toDouble()
+		val dz = (goal.z - start.z).toDouble()
+		val lengthSq = dx * dx + dz * dz
+		val t = if (lengthSq == 0.0) 0.0 else (((sx - ax) * dx + (sz - az) * dz) / lengthSq).coerceIn(0.0, 1.0)
+		val qx = ax + t * dx
+		val qz = az + t * dz
+		val ddx = sx - qx
+		val ddz = sz - qz
+		return ddx * ddx + ddz * ddz <= CORRIDOR_BLOCKS * CORRIDOR_BLOCKS
 	}
 
 	fun refresh(changed: List<CellBox>) {
@@ -90,6 +107,7 @@ internal class FrontierIndex(
 	}
 
 	private fun refreshSection(section: Long, area: CellBox) {
+		if (!inCorridor(section)) return
 		bySection.get(section)?.toLongArray()?.forEach { key ->
 			val x = PackedStance.unpackX(key)
 			val y = PackedStance.unpackY(key)
@@ -151,6 +169,8 @@ internal class FrontierIndex(
 
 	private companion object {
 		const val REBUILD_SPAN_BLOCKS = 1024
+
+		const val CORRIDOR_BLOCKS = 64.0
 
 		val EVERYWHERE = ((Int.MIN_VALUE / 2)..(Int.MAX_VALUE / 2)).let { CellBox(it, it, it) }
 	}
