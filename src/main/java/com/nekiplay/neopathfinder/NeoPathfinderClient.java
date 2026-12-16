@@ -5,6 +5,7 @@ import com.lambda.event.events.ConnectionEvent;
 import com.lambda.event.events.TickEvent;
 import com.lambda.event.events.WorldEvent;
 import com.nekiplay.neopathfinder.command.PathCommand;
+import com.nekiplay.neopathfinder.pathing.world.store.TerrainDiskCache;
 import com.nekiplay.neopathfinder.util.Logger;
 import net.fabricmc.api.ClientModInitializer;
 import net.fabricmc.fabric.api.client.command.v2.ClientCommandRegistrationCallback;
@@ -37,7 +38,10 @@ public class NeoPathfinderClient implements ClientModInitializer {
         ClientTickEvents.END_CLIENT_TICK.register(client -> EventFlow.INSTANCE.post(TickEvent.Post.INSTANCE));
         ClientChunkEvents.CHUNK_LOAD.register((world, chunk) -> EventFlow.INSTANCE.post(new WorldEvent.ChunkEvent.Load(chunk)));
         ClientChunkEvents.CHUNK_UNLOAD.register((world, chunk) -> EventFlow.INSTANCE.post(new WorldEvent.ChunkEvent.Unload(chunk)));
-        ClientPlayConnectionEvents.DISCONNECT.register((handler, client) -> EventFlow.INSTANCE.post(new ConnectionEvent.Disconnect(null)));
+        ClientPlayConnectionEvents.DISCONNECT.register((handler, client) -> {
+            EventFlow.INSTANCE.post(new ConnectionEvent.Disconnect(null));
+            TerrainDiskCache.closeAll();
+        });
         // World render: path visualization.
         LevelRenderEvents.COLLECT_SUBMITS.register(context -> {
             Minecraft mc = Minecraft.getInstance();

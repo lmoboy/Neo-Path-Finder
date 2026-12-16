@@ -41,4 +41,19 @@ class TerrainDiskCacheTest {
 			assertFalse(it.hasChunk(1, 0))
 		}
 	}
+
+	@Test
+	fun closeDrainsWritesAndRejectsLateUpdates() {
+		val cache = open()
+		cache.store(0, 0, arrayOfNulls(24))
+		cache.close()
+		cache.invalidate(0, 0)
+		cache.store(1, 0, arrayOfNulls(24))
+		cache.close()
+		assertNull(cache.loadChunk(0, 0))
+		open().use {
+			assertNotNull(it.loadChunk(0, 0))
+			assertFalse(it.hasChunk(1, 0))
+		}
+	}
 }

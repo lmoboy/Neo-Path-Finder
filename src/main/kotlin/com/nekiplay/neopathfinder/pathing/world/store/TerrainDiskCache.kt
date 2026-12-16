@@ -51,6 +51,7 @@ internal class TerrainDiskCache(
 
 	private val chunksDirectory: Path = directory.resolve("chunks")
 	private val available: MutableSet<Long> = ConcurrentHashMap.newKeySet()
+	@Volatile private var closed = false
 	private val regions = ConcurrentHashMap<Long, Region>()
 	private val pending = ConcurrentHashMap<Long, Any>()
 
@@ -73,8 +74,9 @@ internal class TerrainDiskCache(
 		}
 	}
 
+	@Synchronized
 	fun store(chunkX: Int, chunkZ: Int, states: Array<PalettedContainer<BlockState>?>) {
-		if (states.size != sectionCount) return
+		if (closed || states.size != sectionCount) return
 		if (!slots.tryAcquire()) {
 			LOG.warn("Terrain writer full. Invalidating chunk {}, {}", chunkX, chunkZ)
 			invalidate(chunkX, chunkZ)
@@ -99,7 +101,7 @@ internal class TerrainDiskCache(
 
 	fun loadChunk(chunkX: Int, chunkZ: Int): DiskChunk? {
 		val key = PathingChunk.key(chunkX, chunkZ)
-		if (!available.contains(key)) return null
+		if (closed || !available.contains(key)) return null
 		val payload = try {
 			region(chunkX shr REGION_SHIFT, chunkZ shr REGION_SHIFT, create = false)?.read(chunkX, chunkZ)
 		} catch (error: Exception) {
@@ -119,7 +121,9 @@ internal class TerrainDiskCache(
 		}
 	}
 
+	@Synchronized
 	fun invalidate(chunkX: Int, chunkZ: Int) {
+		if (closed) return
 		val key = PathingChunk.key(chunkX, chunkZ)
 		pending.remove(key)
 		available.remove(key)
@@ -137,8 +141,22 @@ internal class TerrainDiskCache(
 		}.get()
 	}
 
+	private var closing: java.util.concurrent.Future<*>? = null
+
+	@Synchronized
+	private fun closeAsync(): java.util.concurrent.Future<*> {
+		closing?.let { return it }
+		closed = true
+		return WRITER.submit {
+			for (region in regions.values) region.close()
+			regions.clear()
+			available.clear()
+			shared.remove(directory.toString(), this)
+		}.also { closing = it }
+	}
+
 	override fun close() {
-		flush()
+		closeAsync().get()
 	}
 
 	private fun enqueue(permit: Semaphore? = null, cleanup: () -> Unit = {}, task: () -> Unit) {
@@ -246,6 +264,17 @@ internal class TerrainDiskCache(
 
 	private inner class Region(private val regionX: Int, private val regionZ: Int, private val path: Path) {
 		private var channel: FileChannel? = null
+
+		@Synchronized
+		fun close() {
+			try {
+				channel?.close()
+			} catch (error: IOException) {
+				LOG.warn("Cannot close $path", error)
+			}
+			channel = null
+		}
+
 		private var writable = false
 		private var loaded = false
 		private val offsets = IntArray(REGION_CHUNKS)
@@ -255,7 +284,7 @@ internal class TerrainDiskCache(
 
 		@Synchronized
 		fun read(chunkX: Int, chunkZ: Int): ByteArray? {
-			if (!ensure(write = false)) return null
+			if (closed || !ensure(write = false)) return null
 			val slot = slot(chunkX, chunkZ)
 			val offset = offsets[slot]
 			val length = lengths[slot]
@@ -494,10 +523,15 @@ internal class TerrainDiskCache(
 			}
 		}
 
+		@JvmStatic
+		fun closeAll() {
+			for (cache in shared.values.toList()) cache.closeAsync()
+		}
+
 		fun forWorld(world: ClientLevel): TerrainDiskCache? {
 			val directory = directoryOf(world) ?: return null
 			val key = directory.toString()
-			shared[key]?.let { return it }
+			shared[key]?.let { if (!it.closed) return it else it.close() }
 			val created = try {
 				TerrainDiskCache(directory, world.minSectionY, world.sectionsCount)
 			} catch (error: Exception) {
