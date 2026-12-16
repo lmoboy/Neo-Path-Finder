@@ -6,6 +6,7 @@ which are not part of this pathfinder-only build. They have been removed.
 ## Unreleased
 
 ### Fixes
+- Require matching movement state and goals before replaying a cached trajectory.
 - Reuse freed chunk space and prune old regions during play.
 - Close terrain files and release shared caches on disconnect.
 - Keep terrain invalidations ordered when the writer is busy. Log cache failures.

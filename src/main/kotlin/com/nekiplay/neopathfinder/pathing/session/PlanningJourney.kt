@@ -4,7 +4,6 @@ import com.nekiplay.neopathfinder.pathing.coarse.CoarsePlanner
 import com.nekiplay.neopathfinder.pathing.coarse.CoarsePlanningState
 import com.nekiplay.neopathfinder.pathing.coarse.SharedEdges
 import com.nekiplay.neopathfinder.pathing.core.Stance
-import com.nekiplay.neopathfinder.pathing.physics.MovementSimulationState
 import com.nekiplay.neopathfinder.pathing.search.PublishedPath
 import com.nekiplay.neopathfinder.pathing.world.snapshot.CellEdit
 import com.nekiplay.neopathfinder.pathing.world.snapshot.HazardRules
@@ -59,9 +58,13 @@ internal class PlanningJourney private constructor(
 	fun rememberPlan(preparation: PlanningPreparation, path: PublishedPath) {
 		if (preparation.waypoints.isNotEmpty()) return
 		if (path.plan.frames.isEmpty()) return
-		if (!sameStart(path.plan.initialState, preparation.initial)) return
+		if (path.plan.initialState != preparation.initial) return
 		val existing = cachedPlan
-		if (existing != null && existing.revision == world.revision && existing.obstacles.contentEquals(world.obstacleCells) && existing.path.plan.frames.size >= path.plan.frames.size) return
+		if (existing != null && existing.revision == world.revision &&
+			existing.obstacles.contentEquals(world.obstacleCells) &&
+			compatiblePlan(existing.preparation, preparation) &&
+			existing.path.plan.frames.size >= path.plan.frames.size
+		) return
 		cachedPlan = CachedPlan(preparation, path, world.revision, world.obstacleCells.copyOf())
 	}
 
@@ -79,24 +82,6 @@ internal class PlanningJourney private constructor(
 		cachedPlan = null
 	}
 
-	private fun compatiblePlan(old: PlanningPreparation, new: PlanningPreparation): Boolean =
-		old.finalGoal == new.finalGoal &&
-				old.waypoints == new.waypoints &&
-				old.moveOptions == new.moveOptions &&
-				old.searchDistance == new.searchDistance &&
-				old.profile.isCompatibleWith(new.profile) &&
-				old.seedConfig == new.seedConfig &&
-				sameStart(old.initial, new.initial)
-
-	private fun sameStart(a: MovementSimulationState, b: MovementSimulationState): Boolean =
-		a.position == b.position &&
-				a.velocity == b.velocity &&
-				a.boundingBox == b.boundingBox &&
-				a.onGround == b.onGround &&
-				a.isSprinting == b.isSprinting &&
-				a.isSneaking == b.isSneaking &&
-				a.touchingWater == b.touchingWater &&
-				a.swimming == b.swimming
 
 	fun recordUse(pos: BlockPos, open: Boolean) {
 		val toggle = world.snapshot.toggleAt(pos.x, pos.y, pos.z) ?: return
@@ -152,3 +137,15 @@ internal class PlanningJourney private constructor(
 		}
 	}
 }
+
+internal fun compatiblePlan(old: PlanningPreparation, new: PlanningPreparation): Boolean =
+	old.finalGoal == new.finalGoal &&
+		old.start == new.start &&
+		old.waypoints == new.waypoints &&
+		old.alternatives == new.alternatives &&
+		old.routeOnly == new.routeOnly &&
+		old.moveOptions == new.moveOptions &&
+		old.searchDistance == new.searchDistance &&
+		old.profile.isCompatibleWith(new.profile) &&
+		old.seedConfig == new.seedConfig &&
+		old.initial == new.initial
