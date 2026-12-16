@@ -56,4 +56,31 @@ class TerrainDiskCacheTest {
 			assertFalse(it.hasChunk(1, 0))
 		}
 	}
+
+	@Test
+	fun prunesOldRegionsDuringWrites() {
+		TerrainDiskCache(folder.root.toPath(), -4, 24, 1, maxBytes = 20000).use {
+			it.store(0, 0, arrayOfNulls(24))
+			it.store(32, 0, arrayOfNulls(24))
+			it.flush()
+			assertFalse(it.hasChunk(0, 0))
+			assertNotNull(it.loadChunk(32, 0))
+		}
+		assertEquals(1, folder.root.resolve("chunks").listFiles()!!.size)
+	}
+
+	@Test
+	fun reusesSpaceAfterInvalidation() {
+		open().use {
+			it.store(0, 0, arrayOfNulls(24))
+			it.flush()
+			val region = folder.root.resolve("chunks/r.0.0.bin")
+			val size = region.length()
+			it.invalidate(0, 0)
+			it.store(1, 0, arrayOfNulls(24))
+			it.flush()
+			assertEquals(size, region.length())
+			assertNotNull(it.loadChunk(1, 0))
+		}
+	}
 }

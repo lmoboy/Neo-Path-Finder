@@ -46,6 +46,7 @@ internal class TerrainDiskCache(
 	private val sectionCount: Int,
 	private val dataVersion: Int = DATA_VERSION,
 	private val slots: Semaphore = WRITE_SLOTS,
+	private val maxBytes: Long = MAX_SCOPE_BYTES,
 ) : AutoCloseable {
 	data class DiskChunk(val states: Array<PalettedContainer<BlockState>?>, val flags: Int)
 
@@ -58,9 +59,6 @@ internal class TerrainDiskCache(
 	@Volatile
 	private var aggregateFlags = 0
 
-	init {
-		scanDirectory()
-	}
 
 	fun hasChunk(chunkX: Int, chunkZ: Int): Boolean = available.contains(PathingChunk.key(chunkX, chunkZ))
 
@@ -96,6 +94,7 @@ internal class TerrainDiskCache(
 				latest
 			}
 			aggregateFlags = aggregateFlags or encoded.flags
+			prune()
 		}
 	}
 
@@ -186,6 +185,44 @@ internal class TerrainDiskCache(
 	private fun regionPath(regionX: Int, regionZ: Int): Path =
 		chunksDirectory.resolve("r.$regionX.$regionZ.bin")
 
+	// Only the writer changes the budget after the initial directory scan.
+	private var totalBytes = 0L
+	private val sizes = LinkedHashMap<Path, Long>()
+
+	init {
+		scanDirectory()
+	}
+
+	private fun account(path: Path, size: Long) {
+		totalBytes += size - (sizes.remove(path) ?: 0L)
+		sizes[path] = size
+	}
+
+	private fun prune() {
+		if (totalBytes <= maxBytes) return
+		val oldest = sizes.entries.iterator()
+		while (oldest.hasNext() && totalBytes > maxBytes * 3 / 4) {
+			val (path, size) = oldest.next()
+			val match = REGION_FILE.matchEntire(path.fileName.toString()) ?: continue
+			val x = match.groupValues[1].toIntOrNull() ?: continue
+			val z = match.groupValues[2].toIntOrNull() ?: continue
+			val key = PathingChunk.key(x, z)
+			val region = region(x, z, create = true) ?: continue
+			try {
+				region.evict()
+			} catch (error: IOException) {
+				LOG.warn("Cannot prune $path", error)
+				continue
+			}
+			regions.remove(key, region)
+			for (dx in 0..REGION_MASK) for (dz in 0..REGION_MASK) {
+				available.remove(PathingChunk.key((x shl REGION_SHIFT) + dx, (z shl REGION_SHIFT) + dz))
+			}
+			totalBytes -= size
+			oldest.remove()
+		}
+	}
+
 	private fun scanDirectory() {
 		if (!Files.isDirectory(chunksDirectory)) return
 		val files = try {
@@ -197,15 +234,10 @@ internal class TerrainDiskCache(
 			return
 		}
 		if (files.isEmpty()) return
-		var totalBytes = files.sumOf { file -> runCatching { Files.size(file) }.getOrDefault(0L) }
-		if (totalBytes > MAX_SCOPE_BYTES) {
-			val oldest = files.sortedBy { file -> runCatching { Files.getLastModifiedTime(file).toMillis() }.getOrDefault(0L) }
-			for (file in oldest) {
-				if (totalBytes <= PRUNE_TARGET_BYTES) break
-				val size = runCatching { Files.size(file) }.getOrDefault(0L)
-				if (runCatching { Files.deleteIfExists(file) }.getOrDefault(false)) totalBytes -= size
-			}
+		for (file in files.sortedBy { Files.getLastModifiedTime(it).toMillis() }) {
+			account(file, Files.size(file))
 		}
+		prune()
 		for (file in files) {
 			if (!Files.isRegularFile(file)) continue
 			val index = readIndex(file) ?: continue
@@ -281,6 +313,24 @@ internal class TerrainDiskCache(
 		private val lengths = IntArray(REGION_CHUNKS)
 		private val chunkFlags = IntArray(REGION_CHUNKS)
 		private var end = DATA_OFFSET
+		private var unused = 0
+
+		@Synchronized
+		fun evict() {
+			close()
+			Files.deleteIfExists(path)
+		}
+
+		// Reuse gaps left by replaced or deleted chunks without moving live data.
+		private fun allocate(size: Int): Int {
+			if (unused < size) return end
+			var cursor = DATA_OFFSET
+			for (slot in offsets.indices.filter { offsets[it] != 0 }.sortedBy { offsets[it] }) {
+				if (offsets[slot] - cursor >= size) return cursor
+				cursor = offsets[slot] + lengths[slot]
+			}
+			return cursor
+		}
 
 		@Synchronized
 		fun read(chunkX: Int, chunkZ: Int): ByteArray? {
@@ -315,12 +365,15 @@ internal class TerrainDiskCache(
 					return true
 				}
 			}
-			val offset = end
+			val offset = allocate(payload.size)
 			writeFully(current, ByteBuffer.wrap(payload), offset.toLong())
 			offsets[slot] = offset
 			lengths[slot] = payload.size
 			chunkFlags[slot] = normalized
-			end = offset + payload.size
+			val nextEnd = maxOf(end, offset + payload.size)
+			unused += nextEnd - end + existingLength - payload.size
+			end = nextEnd
+			account(path, end.toLong())
 			writeIndexEntry(current, slot)
 			return true
 		}
@@ -332,6 +385,7 @@ internal class TerrainDiskCache(
 			val current = channel ?: return
 			val slot = slot(chunkX, chunkZ)
 			if (offsets[slot] == 0 && lengths[slot] == 0) return
+			unused += lengths[slot]
 			offsets[slot] = 0
 			lengths[slot] = 0
 			chunkFlags[slot] = 0
@@ -369,6 +423,7 @@ internal class TerrainDiskCache(
 				index.lengths.copyInto(lengths)
 				index.flags.copyInto(chunkFlags)
 				end = maxOf(DATA_OFFSET.toLong(), Files.size(path)).toInt()
+				unused = end - DATA_OFFSET - lengths.sum()
 				loaded = true
 				return true
 			}
@@ -380,6 +435,7 @@ internal class TerrainDiskCache(
 			lengths.fill(0)
 			chunkFlags.fill(0)
 			end = DATA_OFFSET
+			unused = 0
 			val header = ByteBuffer.allocate(DATA_OFFSET).order(ByteOrder.LITTLE_ENDIAN)
 			header.putInt(MAGIC)
 			header.putInt(FORMAT_VERSION)
@@ -500,7 +556,6 @@ internal class TerrainDiskCache(
 		private const val PALETTE_SCAN_LIMIT = 256
 		private const val MAX_SECTION_BYTES = 1 shl 20
 		private const val MAX_SCOPE_BYTES = 512L * 1024 * 1024
-		private const val PRUNE_TARGET_BYTES = 384L * 1024 * 1024
 		private val REGION_FILE = Regex("""r\.(-?\d+)\.(-?\d+)\.bin""")
 
 		private val STRATEGY by lazy { Strategy.createForBlockStates(Block.BLOCK_STATE_REGISTRY) }
