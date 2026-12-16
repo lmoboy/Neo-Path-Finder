@@ -41,10 +41,11 @@ import java.util.zip.GZIPOutputStream
  * chunk sections. Planner threads can read cached chunks without touching the
  * client thread or live world storage.
  */
-internal class TerrainDiskCache private constructor(
+internal class TerrainDiskCache(
 	val directory: Path,
 	private val minSectionY: Int,
 	private val sectionCount: Int,
+	private val dataVersion: Int = DATA_VERSION,
 ) : AutoCloseable {
 	data class DiskChunk(val states: Array<PalettedContainer<BlockState>?>, val flags: Int)
 
@@ -198,7 +199,6 @@ internal class TerrainDiskCache private constructor(
 			if (channel.size() < DATA_OFFSET) return null
 			val buffer = ByteBuffer.allocate(DATA_OFFSET).order(ByteOrder.LITTLE_ENDIAN)
 			readFully(channel, buffer, 0L)
-			buffer.flip()
 			val magic = buffer.int
 			val version = buffer.int
 			val dataVersion = buffer.int
@@ -206,11 +206,12 @@ internal class TerrainDiskCache private constructor(
 			val sections = buffer.int
 			val regionX = buffer.int
 			val regionZ = buffer.int
-			if (magic != MAGIC || version != FORMAT_VERSION || dataVersion != DATA_VERSION ||
+			if (magic != MAGIC || version != FORMAT_VERSION || dataVersion != this.dataVersion ||
 				minY != minSectionY || sections != sectionCount
 			) return null
 			val expectedName = REGION_FILE.matchEntire(path.fileName.toString()) ?: return null
 			if (expectedName.groupValues[1].toIntOrNull() != regionX || expectedName.groupValues[2].toIntOrNull() != regionZ) return null
+			buffer.position(HEADER_BYTES)
 			val offsets = IntArray(REGION_CHUNKS)
 			val lengths = IntArray(REGION_CHUNKS)
 			val flags = IntArray(REGION_CHUNKS)
@@ -333,7 +334,7 @@ internal class TerrainDiskCache private constructor(
 			val header = ByteBuffer.allocate(DATA_OFFSET).order(ByteOrder.LITTLE_ENDIAN)
 			header.putInt(MAGIC)
 			header.putInt(FORMAT_VERSION)
-			header.putInt(DATA_VERSION)
+			header.putInt(dataVersion)
 			header.putInt(minSectionY)
 			header.putInt(sectionCount)
 			header.putInt(regionX)
@@ -364,7 +365,6 @@ internal class TerrainDiskCache private constructor(
 	private fun encode(chunkX: Int, chunkZ: Int, states: Array<PalettedContainer<BlockState>?>): EncodedChunk {
 		val raw = FriendlyByteBuf(Unpooled.buffer(256))
 		var flags = 0
-		val table = FLAG_TABLE
 		val present = states.count { it != null }
 		try {
 			raw.writeInt(chunkX)
@@ -377,7 +377,7 @@ internal class TerrainDiskCache private constructor(
 				if (palette.size > PALETTE_SCAN_LIMIT) {
 					flags = BlockPhysicsTable.ALL
 				} else if (flags != BlockPhysicsTable.ALL) {
-					for (id in 0 until palette.size) flags = flags or table.entry(palette.valueFor(id)).flags
+					for (id in 0 until palette.size) flags = flags or FLAG_TABLE.entry(palette.valueFor(id)).flags
 				}
 				val section = FriendlyByteBuf(Unpooled.buffer(256))
 				container.write(section)
@@ -422,7 +422,6 @@ internal class TerrainDiskCache private constructor(
 			}
 			if (buffer.readableBytes() != 0) throw IOException("trailing chunk data")
 			var flags = 0
-			val table = FLAG_TABLE
 			for (container in states) {
 				if (container == null) continue
 				val palette = container.data.palette()
@@ -430,7 +429,7 @@ internal class TerrainDiskCache private constructor(
 					flags = BlockPhysicsTable.ALL
 					break
 				}
-				for (id in 0 until palette.size) flags = flags or table.entry(palette.valueFor(id)).flags
+				for (id in 0 until palette.size) flags = flags or FLAG_TABLE.entry(palette.valueFor(id)).flags
 			}
 			return DiskChunk(states, flags)
 		} finally {
@@ -455,12 +454,12 @@ internal class TerrainDiskCache private constructor(
 		private const val PRUNE_TARGET_BYTES = 384L * 1024 * 1024
 		private val REGION_FILE = Regex("""r\.(-?\d+)\.(-?\d+)\.bin""")
 
-		private val STRATEGY: Strategy<BlockState> = Strategy.createForBlockStates(Block.BLOCK_STATE_REGISTRY)
-		private val FLAG_TABLE = BlockPhysicsTable.of(HazardRules.AVOID_ALL)
+		private val STRATEGY by lazy { Strategy.createForBlockStates(Block.BLOCK_STATE_REGISTRY) }
+		private val FLAG_TABLE by lazy { BlockPhysicsTable.of(HazardRules.AVOID_ALL) }
 
 		private val shared = ConcurrentHashMap<String, TerrainDiskCache>()
 
-		private val DATA_VERSION: Int = SharedConstants.getCurrentVersion().dataVersion().version()
+		private val DATA_VERSION by lazy { SharedConstants.getCurrentVersion().dataVersion().version() }
 
 		@Volatile
 		private var writerThread: Thread? = null

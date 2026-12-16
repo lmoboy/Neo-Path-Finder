@@ -6,6 +6,7 @@ which are not part of this pathfinder-only build. They have been removed.
 ## Unreleased
 
 ### Fixes
+- Preserve cached terrain across restarts and region updates.
 - Lock rotation mode now reaches rotation requests during replay: `PathingSession.face`
   passes the route's `RotationConfig` to the request builder instead of falling back to
   the builder's `Instant`/`Sync` default.
