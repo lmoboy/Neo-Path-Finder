@@ -5,6 +5,9 @@ which are not part of this pathfinder-only build. They have been removed.
 
 ## Unreleased
 
+### Performance
+- Keep up to 256 recent chunks in memory per terrain cache.
+
 ### Fixes
 - Require matching movement state and goals before replaying a cached trajectory.
 - Reuse freed chunk space and prune old regions during play.

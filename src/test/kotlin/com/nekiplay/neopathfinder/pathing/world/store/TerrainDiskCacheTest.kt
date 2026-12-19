@@ -8,6 +8,25 @@ import org.junit.rules.TemporaryFolder
 class TerrainDiskCacheTest {
 	@get:Rule val folder = TemporaryFolder()
 
+	@Test
+	fun recentSnapshotsAreSharedReplacedAndEvicted() {
+		open().use { cache ->
+			cache.store(0, 0, arrayOfNulls(24))
+			cache.flush()
+			val first = requireNotNull(cache.loadChunk(0, 0))
+			assertSame(first, cache.loadChunk(0, 0))
+			cache.store(0, 0, arrayOfNulls(24))
+			cache.flush()
+			val second = requireNotNull(cache.loadChunk(0, 0))
+			assertNotSame(first, second)
+			for (x in 1..256) cache.store(x, 0, arrayOfNulls(24))
+			cache.flush()
+			assertNotSame(second, requireNotNull(cache.loadChunk(0, 0)))
+			cache.invalidate(256, 0)
+			assertNull(cache.loadChunk(256, 0))
+		}
+	}
+
 	private fun open() = TerrainDiskCache(folder.root.toPath(), -4, 24, 1)
 
 	@Test

@@ -54,6 +54,12 @@ internal class TerrainDiskCache(
 	private val available: MutableSet<Long> = ConcurrentHashMap.newKeySet()
 	@Volatile private var closed = false
 	private val regions = ConcurrentHashMap<Long, Region>()
+	// Shared across planner instances. Published section copies are read-only.
+	private val recent = java.util.Collections.synchronizedMap(
+		object : LinkedHashMap<Long, DiskChunk>(256, 0.75f, true) {
+			override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Long, DiskChunk>) = size > 256
+		}
+	)
 	private val pending = ConcurrentHashMap<Long, Any>()
 
 	@Volatile
@@ -84,13 +90,18 @@ internal class TerrainDiskCache(
 		val key = PathingChunk.key(chunkX, chunkZ)
 		val ticket = Any()
 		pending[key] = ticket
+		available.remove(key)
+		recent.remove(key)
 		enqueue(slots, { pending.remove(key, ticket) }) {
 			if (pending[key] !== ticket) return@enqueue
 			val encoded = encode(chunkX, chunkZ, copy)
 			val region = region(chunkX shr REGION_SHIFT, chunkZ shr REGION_SHIFT, create = true) ?: return@enqueue
 			if (!region.write(chunkX, chunkZ, encoded.payload, encoded.flags)) return@enqueue
 			pending.computeIfPresent(key) { _, latest ->
-				if (latest === ticket) available.add(key)
+				if (latest === ticket) {
+					recent[key] = DiskChunk(copy, encoded.flags)
+					available.add(key)
+				}
 				latest
 			}
 			aggregateFlags = aggregateFlags or encoded.flags
@@ -101,6 +112,7 @@ internal class TerrainDiskCache(
 	fun loadChunk(chunkX: Int, chunkZ: Int): DiskChunk? {
 		val key = PathingChunk.key(chunkX, chunkZ)
 		if (closed || !available.contains(key)) return null
+		recent[key]?.let { return it }
 		val payload = try {
 			region(chunkX shr REGION_SHIFT, chunkZ shr REGION_SHIFT, create = false)?.read(chunkX, chunkZ)
 		} catch (error: Exception) {
@@ -125,6 +137,7 @@ internal class TerrainDiskCache(
 		if (closed) return
 		val key = PathingChunk.key(chunkX, chunkZ)
 		pending.remove(key)
+		recent.remove(key)
 		available.remove(key)
 		enqueue {
 			// A queued store may have published this key after the immediate removal.
@@ -150,6 +163,7 @@ internal class TerrainDiskCache(
 			for (region in regions.values) region.close()
 			regions.clear()
 			available.clear()
+			recent.clear()
 			shared.remove(directory.toString(), this)
 		}.also { closing = it }
 	}
@@ -216,7 +230,9 @@ internal class TerrainDiskCache(
 			}
 			regions.remove(key, region)
 			for (dx in 0..REGION_MASK) for (dz in 0..REGION_MASK) {
-				available.remove(PathingChunk.key((x shl REGION_SHIFT) + dx, (z shl REGION_SHIFT) + dz))
+				val chunk = PathingChunk.key((x shl REGION_SHIFT) + dx, (z shl REGION_SHIFT) + dz)
+				available.remove(chunk)
+				recent.remove(chunk)
 			}
 			totalBytes -= size
 			oldest.remove()
