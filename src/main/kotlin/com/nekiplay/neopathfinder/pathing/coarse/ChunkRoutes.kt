@@ -4,6 +4,7 @@ import com.nekiplay.neopathfinder.pathing.actions.CoarseEdge
 import com.nekiplay.neopathfinder.pathing.actions.MotionTemplate
 import com.nekiplay.neopathfinder.pathing.core.MovementId
 import com.nekiplay.neopathfinder.pathing.core.Stance
+import com.nekiplay.neopathfinder.pathing.world.CoarseVoxelView
 import java.util.PriorityQueue
 import kotlin.math.abs
 
@@ -52,21 +53,8 @@ internal class ChunkRoutes(private val planner: CoarsePlanner) {
 		return edges
 	}
 
-	fun restore(nodes: List<Stance>, revision: Long, cancelled: () -> Boolean): CoarseRoutePlan? {
-		if (nodes.size !in 2..1025 || nodes.last() != goal) return null
-		val edges = ArrayList<CoarseEdge>(nodes.size - 1)
-		for (i in 1 until nodes.size) {
-			if (cancelled()) return null
-			val at = nodes[i - 1]
-			val to = nodes[i]
-			if (!planner.view.isKnown(at.x, at.y, at.z)) return null
-			val group = steps[direction(to.x - at.x, to.z - at.z)] ?: return null
-			edges += group.firstNotNullOfOrNull { step ->
-				if (at.offset(step.dx, step.dy, step.dz) == to) edge(at, step) else null
-			} ?: return null
-		}
-		return CoarseRoutePlan(revision, nodes, edges, edges.sumOf { it.lowerBoundTicks }, edges.flatMapTo(HashSet()) { it.readSet })
-	}
+	fun restore(nodes: List<Stance>, revision: Long, cancelled: () -> Boolean): CoarseRoutePlan? =
+		restoreGuidance(planner.view, planner.moves, nodes, goal, revision, cancelled)
 
 	fun find(start: Stance, revision: Long, cancelled: () -> Boolean, weight: Double = 1.5): CoarseRoutePlan? {
 		if (maxOf(abs(start.x - goal.x), abs(start.z - goal.z)) !in 24..1024) return null
@@ -100,4 +88,26 @@ internal class ChunkRoutes(private val planner: CoarsePlanner) {
 		val GROUND = setOf(MovementId.WALK, MovementId.STEP_UP, MovementId.WALK_OFF, MovementId.CLIMB)
 		val DIRECTIONS = listOf(1 to 0, -1 to 0, 0 to 1, 0 to -1, 0 to 0)
 	}
+}
+
+/** Recheck each learned transition with the current terrain and allowed moves. */
+internal fun restoreGuidance(
+	view: CoarseVoxelView, moves: SimpleMoveLibrary, nodes: List<Stance>, goal: Stance,
+	revision: Long, cancelled: () -> Boolean,
+): CoarseRoutePlan? {
+	if (nodes.size !in 2..1025 || nodes.last() != goal || cancelled()) return null
+	val terrain = view.cursor()
+	val offsets = moves.templates.groupBy { Stance(it.dx, it.dy, it.dz) }
+	val edges = ArrayList<CoarseEdge>(nodes.size - 1)
+	for (i in 1 until nodes.size) {
+		val at = nodes[i - 1]
+		val to = nodes[i]
+		if (cancelled() || !view.isKnown(at.x, at.y, at.z) ||
+			!view.isKnown(to.x, to.y, to.z) || view.entityAt(to.x, to.y, to.z)) return null
+		val group = offsets[Stance(to.x - at.x, to.y - at.y, to.z - at.z)] ?: return null
+		edges += group.firstNotNullOfOrNull { step ->
+			step.directEdge(terrain, at)?.takeIf { it.to == to && it.standingStart && it.flips.isEmpty() }
+		} ?: return null
+	}
+	return CoarseRoutePlan(revision, nodes, edges, edges.sumOf { it.lowerBoundTicks }, edges.flatMapTo(HashSet()) { it.readSet })
 }

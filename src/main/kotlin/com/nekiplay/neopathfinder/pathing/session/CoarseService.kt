@@ -5,6 +5,7 @@ import com.lambda.Lambda
 import com.nekiplay.neopathfinder.pathing.core.PathingChunk
 import com.nekiplay.neopathfinder.pathing.coarse.approachRoute
 import com.nekiplay.neopathfinder.pathing.coarse.initialRoute
+import com.nekiplay.neopathfinder.pathing.coarse.restoreGuidance
 import com.nekiplay.neopathfinder.pathing.coarse.ChunkRoutes
 import com.nekiplay.neopathfinder.pathing.coarse.straightWalk
 import com.nekiplay.neopathfinder.pathing.coarse.walkLabels
@@ -226,14 +227,27 @@ internal class CoarseService(
 		val options = startupOptions ?: return
 		val start = starts.first()
 		val goal = goal(0)
-		if (!elevated(start, goal)) return
 		val began = System.nanoTime()
-		val route = approachRoute(source.snapshot, CoarsePlanningState.libraryFor(options), start, goal, source.revision) {
-			closed || System.nanoTime() - began >= APPROACH_BUDGET_NANOS
-		} ?: return
+		val known = source.navigation?.find(start, goal)
+		if (known == null && !elevated(start, goal)) return
+		val library = CoarsePlanningState.libraryFor(options)
+		// Give a bounded recheck its own budget. A client stall while acquiring
+		// snapshots must not consume the entire fallback search allowance.
+		val restored = known?.let { nodes ->
+			restoreGuidance(source.snapshot, library, nodes, goal, source.revision) {
+				closed || System.nanoTime() - began >= RESTORE_BUDGET_NANOS
+			}
+		}
+		val route = restored ?: if (elevated(start, goal)) {
+			val searchStart = System.nanoTime()
+			approachRoute(source.snapshot, library, start, goal, source.revision) {
+				closed || System.nanoTime() - searchStart >= APPROACH_BUDGET_NANOS
+			} ?: return
+		} else return
 		if (!closed && goal == goal(0) && source.revision == route.snapshotRevision) {
 			offer(0, Frame(++sequence, start, goal, route, route.walkLabels(), 0, System.nanoTime(), provisional = true))
-			LOG.info("Approach search started after {} ms and took {} ms with {}", (began - requestedNanos) / 1e6, (System.nanoTime() - began) / 1e6, source.terrainLedger())
+			if (restored == null) source.navigation?.remember(route.nodes)
+			LOG.info("Approach restored={} started after {} ms and took {} ms with {}", restored != null, (began - requestedNanos) / 1e6, (System.nanoTime() - began) / 1e6, source.terrainLedger())
 		}
 	}
 
@@ -356,8 +370,8 @@ internal class CoarseService(
 						val deadline = System.nanoTime() + 25_000_000L
 						val search = ChunkRoutes(planner)
 						val stop = { closed || System.nanoTime() >= deadline }
-						world?.navigation?.find(start, planner.goalStance)?.let { search.restore(it, revision, stop) }
-							?: search.find(start, revision, stop)
+						val known = if (leg == 0 && startupOptions != null) null else world?.navigation?.find(start, goal)
+						known?.let { search.restore(it, revision, stop) } ?: search.find(start, revision, stop)
 					}
 			}
 			val guidance = if (elevated(start, goal)) direct else direct ?: timings.measure("forward") {
@@ -366,7 +380,7 @@ internal class CoarseService(
 			}
 			if (guidance != null && !closed) {
 				publish(leg, start, guidance, timings, guidance.walkLabels())
-				if (direct != null) world?.navigation?.remember(direct.nodes)
+				world?.navigation?.remember(guidance.nodes)
 			}
 		}
 		val repair = timings.measure("repair") { planner.repair(maxExpansions = expansionBudget, cancelled = ::closed) }
@@ -453,6 +467,7 @@ internal class CoarseService(
 		fun elevated(start: Stance, goal: Stance): Boolean =
 			goal.y > start.y && maxOf(abs(goal.x - start.x), abs(goal.z - start.z)) in 16..128
 
+		const val RESTORE_BUDGET_NANOS = 500_000_000L
 		const val APPROACH_BUDGET_NANOS = 150_000_000L
 		const val FORWARD_BUDGET_NANOS = 3_500_000_000L
 		const val FULL_ROUTE_WAIT_MILLIS = 8_000L

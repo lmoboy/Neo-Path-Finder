@@ -6,6 +6,7 @@ which are not part of this pathfinder-only build. They have been removed.
 ## Unreleased
 
 ### Performance
+- Revalidate saved routes across jumps, dives and chunk boundaries before graph setup. (#13)
 - Reuse the planned swim exit after an opening walk and certify from the new position. (#13)
 - Search backward from elevated goals through jumps and water before graph setup. (#13)
 - Benchmark certified movement on cached terrain before and after a speed change. (#13)
