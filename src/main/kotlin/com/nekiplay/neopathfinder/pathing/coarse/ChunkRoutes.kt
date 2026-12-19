@@ -52,6 +52,22 @@ internal class ChunkRoutes(private val planner: CoarsePlanner) {
 		return edges
 	}
 
+	fun restore(nodes: List<Stance>, revision: Long, cancelled: () -> Boolean): CoarseRoutePlan? {
+		if (nodes.size !in 2..1025 || nodes.last() != goal) return null
+		val edges = ArrayList<CoarseEdge>(nodes.size - 1)
+		for (i in 1 until nodes.size) {
+			if (cancelled()) return null
+			val at = nodes[i - 1]
+			val to = nodes[i]
+			if (!planner.view.isKnown(at.x, at.y, at.z)) return null
+			val group = steps[direction(to.x - at.x, to.z - at.z)] ?: return null
+			edges += group.firstNotNullOfOrNull { step ->
+				if (at.offset(step.dx, step.dy, step.dz) == to) edge(at, step) else null
+			} ?: return null
+		}
+		return CoarseRoutePlan(revision, nodes, edges, edges.sumOf { it.lowerBoundTicks }, edges.flatMapTo(HashSet()) { it.readSet })
+	}
+
 	fun find(start: Stance, revision: Long, cancelled: () -> Boolean, weight: Double = 1.5): CoarseRoutePlan? {
 		if (maxOf(abs(start.x - goal.x), abs(start.z - goal.z)) !in 24..1024) return null
 		if (!planner.view.isKnown(goal.x, goal.y, goal.z)) return null

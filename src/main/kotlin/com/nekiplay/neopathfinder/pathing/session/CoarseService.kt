@@ -1,6 +1,7 @@
 package com.nekiplay.neopathfinder.pathing.session
 
 import com.lambda.Lambda
+import com.nekiplay.neopathfinder.pathing.core.PathingChunk
 import com.nekiplay.neopathfinder.pathing.coarse.ChunkRoutes
 import com.nekiplay.neopathfinder.pathing.coarse.straightWalk
 import com.nekiplay.neopathfinder.pathing.coarse.walkLabels
@@ -252,6 +253,7 @@ internal class CoarseService(
 		}
 		if (batch != null && !batch.isEmpty) {
 			revision = batch.revision
+			world?.navigation?.invalidate(batch.chunks + batch.mutations.map { PathingChunk.containing(it) })
 			val applied = HashSet<SharedEdges>()
 			for (leg in legs.indices) {
 				legs[leg].applyEvents(batch, maxStances = 0, applied = applied)
@@ -325,10 +327,16 @@ internal class CoarseService(
 				planner.straightWalk(start, revision, ::closed)
 					?: run {
 						val deadline = System.nanoTime() + 25_000_000L
-						ChunkRoutes(planner).find(start, revision, { closed || System.nanoTime() >= deadline })
+						val search = ChunkRoutes(planner)
+						val stop = { closed || System.nanoTime() >= deadline }
+						world?.navigation?.find(start, planner.goalStance)?.let { search.restore(it, revision, stop) }
+							?: search.find(start, revision, stop)
 					}
 			}
-			if (direct != null && !closed) publish(leg, start, direct, timings, direct.walkLabels())
+			if (direct != null && !closed) {
+				publish(leg, start, direct, timings, direct.walkLabels())
+				world?.navigation?.remember(direct.nodes)
+			}
 		}
 		val repair = timings.measure("repair") { planner.repair(maxExpansions = expansionBudget, cancelled = ::closed) }
 		if (closed) return

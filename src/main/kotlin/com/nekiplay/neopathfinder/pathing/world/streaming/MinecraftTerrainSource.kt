@@ -71,6 +71,8 @@ internal class MinecraftTerrainSource(
 
 	private val disk: TerrainDiskCache? = TerrainDiskCache.forWorld(world)
 
+	override val navigation get() = disk?.navigation
+
 	private val snapshotLock = Any()
 
 	/** Immutable copied chunk sections used by planner threads instead of reading live chunks. */

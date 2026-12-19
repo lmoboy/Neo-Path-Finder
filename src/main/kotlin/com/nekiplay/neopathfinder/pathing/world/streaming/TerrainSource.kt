@@ -7,6 +7,8 @@ import com.nekiplay.neopathfinder.pathing.world.snapshot.SnapshotBlockPhysics
 import net.minecraft.world.level.chunk.LevelChunkSection
 
 internal interface TerrainSource {
+	val navigation: com.nekiplay.neopathfinder.pathing.world.store.NavigationCache? get() = null
+
 	fun isReadable(chunkX: Int, chunkZ: Int): Boolean
 
 	fun mayLoad(chunkX: Int, chunkZ: Int): Boolean

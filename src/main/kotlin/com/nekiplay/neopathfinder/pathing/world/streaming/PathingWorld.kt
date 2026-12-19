@@ -37,6 +37,8 @@ class PathingWorld internal constructor(
 
 	val terrainSnapshot: SnapshotSimulationEnvironment = snapshot.ignoringEntities()
 
+	internal val navigation get() = source.navigation
+
 	val revision: Long get() = revisions.revision
 
 	val sectionsDerived: Int get() = sections.size

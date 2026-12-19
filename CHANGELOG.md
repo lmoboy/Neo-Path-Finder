@@ -6,6 +6,7 @@ which are not part of this pathfinder-only build. They have been removed.
 ## Unreleased
 
 ### Performance
+- Store up to 64 connected routes per terrain scope and invalidate nearby crossings after edits. (#10)
 - Guide long routes through chunk boundaries with a bounded weighted search. (#9)
 - Allocate edit buffers on demand and shrink initial frame storage. (#8)
 - Skip empty collision sets and horizontal clipping after a flat landing. (#7)

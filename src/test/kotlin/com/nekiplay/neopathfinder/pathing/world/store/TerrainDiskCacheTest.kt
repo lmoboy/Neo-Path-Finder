@@ -1,5 +1,7 @@
 package com.nekiplay.neopathfinder.pathing.world.store
 
+import com.nekiplay.neopathfinder.pathing.core.Stance
+import com.nekiplay.neopathfinder.pathing.core.PathingChunk
 import net.minecraft.SharedConstants
 import net.minecraft.server.Bootstrap
 import net.minecraft.world.level.block.Block
@@ -50,6 +52,21 @@ class TerrainDiskCacheTest {
 			assertSame(Blocks.WATER, saved.get(1, 1, 3).block)
 			assertTrue(saved.get(1, 2, 3).isAir)
 		}
+	}
+
+	@Test
+	fun rememberedCrossingsJoinAfterReopenAndExpireOnNeighborChanges() {
+		val path = (12..22).map { Stance(it, 0, 0) }
+		open().use {
+			it.navigation.remember(path.take(5))
+			it.navigation.remember(path.drop(4))
+		}
+		open().use {
+			assertEquals(path, it.navigation.find(path.first(), path.last()))
+			it.navigation.invalidate(setOf(PathingChunk(2, 0)))
+			assertNull(it.navigation.find(path.first(), path.last()))
+		}
+		open().use { assertNull(it.navigation.find(path.first(), path.last())) }
 	}
 
 	private fun open() = TerrainDiskCache(folder.root.toPath(), -4, 24, 1)

@@ -44,6 +44,8 @@ class CoarsePlannerTest {
 			assertEquals(goal, route.goal)
 			assertTrue(route.nodes.all { view.isKnown(it.x, it.y, it.z) })
 		}
+		val stale = (-18..37).map { Stance(it, 0, 0) } + (1..8).map { Stance(37, 0, it) }
+		assertNull(search.restore(stale, 2) { false })
 		assertNull(search.find(start, 1, { true }))
 	}
 

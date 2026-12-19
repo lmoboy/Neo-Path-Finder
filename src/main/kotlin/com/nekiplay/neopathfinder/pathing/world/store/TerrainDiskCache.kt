@@ -50,6 +50,8 @@ internal class TerrainDiskCache(
 ) : AutoCloseable {
 	data class DiskChunk(val states: Array<PalettedContainer<BlockState>?>, val flags: Int)
 
+	val navigation = NavigationCache(directory.resolve("navigation.bin"))
+
 	private val chunksDirectory: Path = directory.resolve("chunks")
 	private val available: MutableSet<Long> = ConcurrentHashMap.newKeySet()
 	@Volatile private var closed = false
@@ -151,6 +153,7 @@ internal class TerrainDiskCache(
 	fun flush() {
 		if (Thread.currentThread() === writerThread) return
 		WRITER.submit {
+			navigation.save()
 			for (region in regions.values) region.force()
 		}.get()
 	}
@@ -162,6 +165,7 @@ internal class TerrainDiskCache(
 		closing?.let { return it }
 		closed = true
 		return WRITER.submit {
+			navigation.save()
 			for (region in regions.values) region.close()
 			regions.clear()
 			available.clear()
