@@ -56,11 +56,24 @@ object TrajectoryRolloutEngine {
 		siblings: List<List<SimulatedTrajectoryFrame>> = emptyList(),
 		observer: ((SimulatedTrajectoryFrame) -> Boolean)? = null,
 	): TrajectoryRollout {
+		val index = if (siblings.isEmpty()) null else FramePrefixes(0).also { siblings.forEach(it::record) }
+		return rollout(initialState, profile, environment, program, frameCount, index, observer)
+	}
+
+	internal fun rollout(
+		initialState: MovementSimulationState,
+		profile: PlayerPhysicsProfile,
+		environment: SimulationEnvironment,
+		program: ControlProgram,
+		frameCount: Int,
+		prefixes: FramePrefixes?,
+		observer: ((SimulatedTrajectoryFrame) -> Boolean)? = null,
+	): TrajectoryRollout {
 		require(frameCount >= 0) { "frameCount must be non-negative" }
 
 		var simulator: MovementSimulator? = null
 		var reusedFrames = 0
-		var shared = siblings
+		var shared = prefixes?.root
 		val frames = ArrayList<SimulatedTrajectoryFrame>(frameCount)
 		var current = initialState
 		var world = environment
@@ -78,21 +91,14 @@ object TrajectoryRolloutEngine {
 					if (simulator != null) simulator = MovementSimulator(profile, world, current)
 				}
 			}
-			if (shared.isNotEmpty()) {
-				shared = shared.filter { sibling -> frame < sibling.size && physicallyEqual(sibling[frame].input, input) }
-				val match = shared.firstOrNull()?.get(frame)
-				if (match != null) {
-					val reused = if (match.input == input) match
-					else {
-						val turned = profile.turn(current.rotation, input.rotation)
-						SimulatedTrajectoryFrame(frame, input, match.state.copy(rotation = turned, turn = profile.turnBetween(current.rotation, turned)))
-					}
-					current = reused.state
-					reusedFrames++
-					frames += reused
-					if (observer?.invoke(reused) == true) break
-					continue
-				}
+			shared = shared?.get(input)
+			val cached = shared?.frame
+			if (cached != null) {
+				current = cached.state
+				reusedFrames++
+				frames += cached
+				if (observer?.invoke(cached) == true) break
+				continue
 			}
 			val next = try {
 				val active = simulator ?: MovementSimulator(profile, world, current).also { simulator = it }
@@ -129,15 +135,5 @@ object TrajectoryRolloutEngine {
 			reusedFrames = reusedFrames,
 			edits = edits,
 		)
-	}
-
-	private fun physicallyEqual(a: MovementSimulationInput, b: MovementSimulationInput): Boolean {
-		if (a.forward.toRawBits() != b.forward.toRawBits() || a.strafe.toRawBits() != b.strafe.toRawBits()) return false
-		if (a.jump != b.jump || a.sneak != b.sneak || a.sprint != b.sprint || a.useItemSlowdown != b.useItemSlowdown) return false
-		if (a.use != b.use) return false
-		val first = a.rotation
-		val second = b.rotation
-		if (first == null || second == null) return first == null && second == null
-		return first.yawF.toRawBits() == second.yawF.toRawBits() && first.pitchF.toRawBits() == second.pitchF.toRawBits()
 	}
 }

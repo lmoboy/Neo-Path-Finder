@@ -6,6 +6,7 @@ which are not part of this pathfinder-only build. They have been removed.
 ## Unreleased
 
 ### Performance
+- Reuse identical inputs up to the first divergence or interaction. (#5)
 - Provide first guidance across flat ground while D* Lite computes alternatives. (#4)
 - Allow six-tick grounded starts and refill movement as the runway shrinks. (#3)
 - Log first input, displacement, batch and certification times, frame reuse and JVM collection time. (#2)

@@ -1,5 +1,8 @@
 package com.nekiplay.neopathfinder.pathing.physics
 
+import com.nekiplay.neopathfinder.pathing.actions.InputTape
+import com.nekiplay.neopathfinder.pathing.rollout.FramePrefixes
+import com.nekiplay.neopathfinder.pathing.rollout.TrajectoryRolloutEngine
 import com.lambda.interaction.managers.rotating.Rotation
 import net.minecraft.core.BlockPos
 import net.minecraft.world.phys.AABB
@@ -22,6 +25,23 @@ class MovementSimulatorTest {
 			if (box.minY <= 0) BlockPos(0, -1, 0) else null
 		override fun adjustMovementForCollisions(movement: Vec3, boundingBox: AABB, onGround: Boolean, stepHeight: Double) =
 			Vec3(movement.x, maxOf(movement.y, -boundingBox.minY), movement.z)
+	}
+
+	@Test
+	fun indexedFramesStopAtTheFirstDifferentInput() {
+		val forward = MovementSimulationInput(forward = 1.0)
+		val index = FramePrefixes(1)
+		fun run(inputs: List<MovementSimulationInput>, useIndex: Boolean) =
+			TrajectoryRolloutEngine.rollout(start, profile, Floor, InputTape(inputs), inputs.size, if (useIndex) index else null)
+		val walk = List(8) { forward }
+		index.record(run(walk, false).frames)
+		val turn = walk.toMutableList().apply { set(3, jump) }
+		val partial = run(turn, true)
+		assertEquals(3, partial.reusedFrames)
+		assertEquals(run(turn, false).frames, partial.frames)
+		index.record(partial.frames)
+		assertEquals(8, run(turn, true).reusedFrames)
+		assertEquals(run(walk, false).frames, run(walk, true).frames)
 	}
 
 	@Test

@@ -19,6 +19,7 @@ import com.nekiplay.neopathfinder.pathing.physics.MovementSimulationState
 import com.nekiplay.neopathfinder.pathing.physics.PlayerPhysicsProfile
 import com.nekiplay.neopathfinder.pathing.physics.besideHoney
 import com.nekiplay.neopathfinder.pathing.physics.landingRule
+import com.nekiplay.neopathfinder.pathing.rollout.FramePrefixes
 import com.nekiplay.neopathfinder.pathing.rollout.RolloutEvaluator
 import com.nekiplay.neopathfinder.pathing.rollout.RolloutVerdict
 import com.nekiplay.neopathfinder.pathing.rollout.SimulatedTrajectoryFrame
@@ -66,8 +67,8 @@ internal class AnchorRollout(
 		return mapped >= OPEN_LANDING_NEIGHBORS
 	}
 
-	private val recentRollouts = object : LinkedHashMap<ValueAnchor, ArrayDeque<List<SimulatedTrajectoryFrame>>>(RECENT_ANCHORS, 0.75f, true) {
-		override fun removeEldestEntry(eldest: MutableMap.MutableEntry<ValueAnchor, ArrayDeque<List<SimulatedTrajectoryFrame>>>) = size > RECENT_ANCHORS
+	private val recentRollouts = object : LinkedHashMap<ValueAnchor, FramePrefixes>(RECENT_ANCHORS, 0.75f, true) {
+		override fun removeEldestEntry(eldest: MutableMap.MutableEntry<ValueAnchor, FramePrefixes>) = size > RECENT_ANCHORS
 	}
 
 	internal class PreparedRollout(
@@ -79,7 +80,8 @@ internal class AnchorRollout(
 		internal val evaluator: RolloutEvaluator,
 		internal val frameCount: Int,
 		internal val launch: LaunchTrigger?,
-		internal val siblings: List<List<SimulatedTrajectoryFrame>>,
+		internal val revision: Long,
+		internal val prefixes: FramePrefixes?,
 	) {
 		internal var raw: TrajectoryRollout? = null
 		internal var failure: TrajectoryDiagnostic? = null
@@ -124,7 +126,8 @@ internal class AnchorRollout(
 			),
 			frameCount = maxOf(TRANSITION_FRAMES, movement.transitionFrames(action)),
 			launch = launch,
-			siblings = recentRollouts[anchor]?.toList().orEmpty(),
+			revision = route.revision,
+			prefixes = recentRollouts[anchor],
 		)
 	}
 
@@ -155,7 +158,7 @@ internal class AnchorRollout(
 			environment = anchor.worldOver(environment),
 			program = prepared.program,
 			frameCount = prepared.frameCount,
-			siblings = prepared.siblings,
+			prefixes = prepared.prefixes?.takeIf { it.revision == route.revision },
 		) { frame ->
 			when (val verdict = prepared.evaluator.observe(frame.index, frame.state)) {
 				is RolloutVerdict.Failed -> {
@@ -234,10 +237,10 @@ internal class AnchorRollout(
 		val rollout = checkNotNull(prepared.raw) { "complete() before execute()" }
 		frames += rollout.frames.size
 		reused += rollout.reusedFrames
-		if (rollout.frames.isNotEmpty()) {
-			val siblings = recentRollouts.getOrPut(anchor) { ArrayDeque(SIBLINGS_PER_ANCHOR) }
-			if (siblings.size == SIBLINGS_PER_ANCHOR) siblings.removeFirst()
-			siblings.addLast(rollout.frames)
+		if (rollout.frames.isNotEmpty() && prepared.revision == route.revision) {
+			val prefixes = recentRollouts[anchor]?.takeIf { it.revision == prepared.revision }
+				?: FramePrefixes(prepared.revision).also { recentRollouts[anchor] = it }
+			prefixes.record(rollout.frames)
 		}
 		val failure = prepared.failure
 		val stopFrame = prepared.stopFrame
@@ -300,7 +303,6 @@ internal class AnchorRollout(
 
 	private companion object {
 		const val RECENT_ANCHORS = 64
-		const val SIBLINGS_PER_ANCHOR = 32
 		const val TRANSITION_FRAMES = 40
 		const val OPEN_LANDING_NEIGHBORS = 2
 		const val GOAL_FLOOR_SLACK = 0.5
