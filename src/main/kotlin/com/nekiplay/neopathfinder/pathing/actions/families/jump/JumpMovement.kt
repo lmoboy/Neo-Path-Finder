@@ -1,5 +1,6 @@
 package com.nekiplay.neopathfinder.pathing.actions.families.jump
 
+import com.nekiplay.neopathfinder.pathing.physics.MovementSimulationState
 import com.nekiplay.neopathfinder.pathing.actions.CoarseEdge
 import com.nekiplay.neopathfinder.pathing.actions.CompletionContext
 import com.nekiplay.neopathfinder.pathing.actions.ControlProgram
@@ -37,7 +38,8 @@ object JumpMovement : Movement {
 			.sortedByDescending { it.margin }
 
 		val standard = solutions.flatMap { solution ->
-			JumpDecisions.launchDelays(context, solution).map { delay ->
+			val delays = JumpDecisions.launchDelays(context, solution)
+			feasibleDelays(context.body.state, delays).map { delay ->
 				TrajectoryDecision.Launch(context.edge.to, delay, solution)
 			}
 		}
@@ -140,4 +142,12 @@ object JumpMovement : Movement {
 	private const val COMFORTABLE_SPEED_SLACK = 0.08
 
 	private const val RUN_UP_DIFFICULTY = 0.75
+}
+
+// The simulator decrements the cooldown before pressing jump. Releasing
+// the key for one tick clears it, so delayed launches remain possible.
+internal fun feasibleDelays(state: MovementSimulationState, delays: List<Int>): List<Int> {
+	if (!state.onGround || state.jumpingCooldown <= 1 || state.touchingWater ||
+		state.swimming || state.waterHeight > 0.0 || 0 !in delays) return delays
+	return delays.filter { it > 0 }.ifEmpty { listOf(1) }
 }

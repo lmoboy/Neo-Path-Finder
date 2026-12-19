@@ -3,6 +3,7 @@ package com.nekiplay.neopathfinder.pathing.physics
 import com.nekiplay.neopathfinder.pathing.actions.InputTape
 import com.nekiplay.neopathfinder.pathing.rollout.FramePrefixes
 import com.nekiplay.neopathfinder.pathing.rollout.TrajectoryRolloutEngine
+import com.nekiplay.neopathfinder.pathing.actions.families.jump.feasibleDelays
 import com.lambda.interaction.managers.rotating.Rotation
 import net.minecraft.core.BlockPos
 import net.minecraft.world.phys.AABB
@@ -42,6 +43,19 @@ class MovementSimulatorTest {
 		index.record(partial.frames)
 		assertEquals(8, run(turn, true).reusedFrames)
 		assertEquals(run(walk, false).frames, run(walk, true).frames)
+	}
+
+	@Test
+	fun onlyImpossibleImmediateGroundLaunchesAreRemoved() {
+		val waiting = start.copy(jumpingCooldown = 2, velocity = Vec3(0.0, -0.0784, 0.0))
+		assertEquals(listOf(1), feasibleDelays(waiting, listOf(0)))
+		assertEquals(listOf(3), feasibleDelays(waiting, listOf(0, 3)))
+		for (state in listOf(waiting.copy(touchingWater = true), waiting.copy(onGround = false), waiting.copy(jumpingCooldown = 1))) {
+			assertEquals(listOf(0), feasibleDelays(state, listOf(0)))
+		}
+		val simulator = MovementSimulator(profile, Floor, waiting)
+		simulator.tickMovement(MovementSimulationInput())
+		assertTrue(simulator.tickMovement(jump).position.y > 0.0)
 	}
 
 	@Test
