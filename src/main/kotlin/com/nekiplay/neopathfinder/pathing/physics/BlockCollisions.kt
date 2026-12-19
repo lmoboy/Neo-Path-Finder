@@ -10,6 +10,7 @@ import kotlin.math.min
 
 internal class BlockCollisions {
 	private var size = 0
+	private var highestCube = Int.MIN_VALUE
 	private var positions = IntArray(INITIAL_CAPACITY * 3)
 	private var shapes = arrayOfNulls<VoxelShape>(INITIAL_CAPACITY)
 
@@ -18,6 +19,7 @@ internal class BlockCollisions {
 	fun clear() {
 		for (index in 0 until size) shapes[index] = null
 		size = 0
+		highestCube = Int.MIN_VALUE
 	}
 
 	fun add(x: Int, y: Int, z: Int, shape: VoxelShape) {
@@ -29,8 +31,12 @@ internal class BlockCollisions {
 		positions[size * 3 + 1] = y
 		positions[size * 3 + 2] = z
 		shapes[size] = if (shape === Shapes.block()) null else shape.move(x.toDouble(), y.toDouble(), z.toDouble())
+		highestCube = if (shapes[size] == null) maxOf(highestCube, y) else Int.MAX_VALUE
 		size++
 	}
+
+	// After vertical clipping a flat floor cannot impede either horizontal axis.
+	fun floorOnly(feet: Double): Boolean = highestCube.toDouble() + 1.0 == feet
 
 	fun maxOffset(axis: Direction.Axis, box: AABB, maxDist: Double): Double {
 		var distance = maxDist

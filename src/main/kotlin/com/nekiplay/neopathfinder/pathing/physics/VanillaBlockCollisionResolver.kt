@@ -18,6 +18,12 @@ internal object VanillaBlockCollisionResolver {
 		fun collisionsIn(query: AABB): BlockCollisions = buffer.also { it.clear(); collect(query, it) }
 
 		val normalShapes = collisionsIn(boundingBox.expandTowards(movement))
+		if (normalShapes.isEmpty) return movement
+		if (movement.y < 0 && normalShapes.floorOnly(boundingBox.minY) &&
+			normalShapes.maxOffset(Direction.Axis.Y, boundingBox, movement.y) == 0.0) {
+			fun horizontal(value: Double) = if (kotlin.math.abs(value) < Vanilla.COLLISION_EPSILON) 0.0 else value
+			return Vec3(horizontal(movement.x), 0.0, horizontal(movement.z))
+		}
 		val normal = clip(movement, boundingBox, normalShapes)
 		val xBlocked = movement.x != normal.x
 		val yBlocked = movement.y != normal.y
