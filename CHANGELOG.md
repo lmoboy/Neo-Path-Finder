@@ -6,6 +6,7 @@ which are not part of this pathfinder-only build. They have been removed.
 ## Unreleased
 
 ### Performance
+- Keep compatible route graphs across speed changes and resimulate movement. (#13)
 - Size rollout batches by movement demand and drop unclaimed work on cancellation. (#11)
 - Store up to 64 connected routes per terrain scope and invalidate nearby crossings after edits. (#10)
 - Guide long routes through chunk boundaries with a bounded weighted search. (#9)

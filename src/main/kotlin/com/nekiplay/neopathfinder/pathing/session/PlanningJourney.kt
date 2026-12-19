@@ -111,8 +111,8 @@ internal class PlanningJourney private constructor(
 	}
 
 	fun compatibleWith(preparation: PlanningPreparation): Boolean =
-		goal == preparation.finalGoal && origin.moveOptions == preparation.moveOptions && origin.searchDistance == preparation.searchDistance &&
-				origin.profile.isCompatibleWith(preparation.profile) &&
+		goal == preparation.finalGoal &&
+				origin.compatibleGraph(preparation) &&
 				origin.waypoints.size >= preparation.waypoints.size &&
 				origin.waypoints.takeLast(preparation.waypoints.size) == preparation.waypoints
 
@@ -137,6 +137,13 @@ internal class PlanningJourney private constructor(
 		}
 	}
 }
+
+// Graph edges depend on move options. Actual speed is applied when simulating
+// the new input sequence, so a speed change must still invalidate the tape.
+internal fun PlanningPreparation.compatibleGraph(next: PlanningPreparation): Boolean =
+	moveOptions == next.moveOptions && searchDistance == next.searchDistance &&
+	alternatives == next.alternatives && routeOnly == next.routeOnly && useBaritoneCache == next.useBaritoneCache &&
+		profile.copy(movementSpeed = next.profile.movementSpeed).isCompatibleWith(next.profile)
 
 internal fun compatiblePlan(old: PlanningPreparation, new: PlanningPreparation): Boolean =
 	old.finalGoal == new.finalGoal &&
