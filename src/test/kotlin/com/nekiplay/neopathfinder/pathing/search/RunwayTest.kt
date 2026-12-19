@@ -5,6 +5,13 @@ import org.junit.Test
 
 class RunwayTest {
 	@Test
+	fun urgentBatchesAvoidSpeculativeWork() {
+		assertEquals(1, rolloutBatchSize(1, false))
+		assertEquals(4, rolloutBatchSize(4, true))
+		assertEquals(12, rolloutBatchSize(4, false))
+	}
+
+	@Test
 	fun refillFollowsConfiguredRunway() {
 		val config = SearchConfig.horizon()
 		assertEquals(6, config.firstWalkFrames())

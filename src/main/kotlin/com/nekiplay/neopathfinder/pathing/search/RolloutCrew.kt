@@ -39,12 +39,17 @@ internal class RolloutCrew(workers: Int) {
         current.batch = batch
         current.unfinished.set(batch.size)
         round = current
-        threads.forEach(LockSupport::unpark)
+        for (i in 0 until minOf(batch.size, threads.size)) LockSupport.unpark(threads[i])
         return current
     }
 
-    fun finish(current: Round) {
-        claim(current)
+    fun finish(current: Round, discardPending: Boolean = false) {
+        if (discardPending) {
+            // Claimed work still owns its inputs until it drains.
+            val claimed = current.next.getAndSet(current.batch.size)
+            val skipped = current.batch.size - claimed
+            if (skipped > 0) current.unfinished.addAndGet(-skipped)
+        } else claim(current)
         var spins = 0
         while (current.unfinished.get() > 0) {
             if (spins++ < FINISH_SPINS) Thread.onSpinWait()

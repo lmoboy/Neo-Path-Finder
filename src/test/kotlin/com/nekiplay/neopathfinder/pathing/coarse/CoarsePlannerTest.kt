@@ -24,6 +24,22 @@ class CoarsePlannerTest {
 	}
 
 	@Test
+	fun compareWorkerCounts() {
+		if (System.getenv("NEOPATH_PROFILE_RUNS") == null) return
+		val options = SimpleMoveOptions()
+		MoveLibraryPrewarm.warmPlanner(options)
+		for (workers in listOf(1, 2, 4)) {
+			val began = System.nanoTime()
+			var first = -1.0
+			val result = MoveLibraryPrewarm.warmPlanner(options, parallelism = workers) { _, _ ->
+				if (first < 0) first = (System.nanoTime() - began) / 1e6
+			}
+			assertTrue(first >= 0)
+			println("workers=$workers firstPublishMs=$first elapsedMs=" + (System.nanoTime() - began) / 1e6 + " result=" + result?.javaClass?.simpleName)
+		}
+	}
+
+	@Test
 	fun warmupRunsTrajectorySearch() {
 		assertNotNull(MoveLibraryPrewarm.warmPlanner(SimpleMoveOptions()))
 	}

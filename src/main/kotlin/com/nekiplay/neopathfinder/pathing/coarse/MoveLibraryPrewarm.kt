@@ -42,6 +42,7 @@ object MoveLibraryPrewarm {
 	internal fun warmPlanner(
 		options: SimpleMoveOptions,
 		config: SearchConfig = SearchConfig(maxExpansions = 512),
+		parallelism: Int = 1,
 		onPublish: ((MotionPlanResult.Success, Boolean) -> Unit)? = null,
 	): MotionPlanResult? {
 		val library = CoarsePlanningState.libraryFor(options)
@@ -59,7 +60,7 @@ object MoveLibraryPrewarm {
 		val initial = MovementSimulationState.synthetic(profile, Vec3(0.5, 0.0, 0.5), Rotation.ZERO)
 		return SearchLoop(
 			route, library.catalog, planner.valueField(), initial, profile, view,
-			MotionConstraints(), config, onPublish,
+			MotionConstraints(), config, onPublish, parallelism = parallelism,
 		).run()
 	}
 }
