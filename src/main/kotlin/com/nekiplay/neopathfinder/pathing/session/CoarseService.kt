@@ -302,7 +302,7 @@ internal class CoarseService(
 			settling = null
 		}
 		val millis = timings.elapsedMillis
-		if (millis >= SLOW_SETTLE_MILLIS) {
+		if (millis >= SLOW_SETTLE_MILLIS || LOG.isDebugEnabled) {
 			LOG.info(
 				"Coarse leg {} from {} settled ({} graph nodes, {} anchors, {} stances synced, {} exact edge checks, {} predecessor edge checks): {}",
 				leg, starts[leg], planner.graphSize, planner.anchorCount, planner.syncedStances - synced,

@@ -223,10 +223,17 @@ internal class AnchorRollout(
 		return complete(prepared)
 	}
 
+	var frames = 0L
+		private set
+	var reused = 0L
+		private set
+
 	fun complete(prepared: PreparedRollout): Outcome {
 		val anchor = prepared.anchor
 		val action = prepared.action
 		val rollout = checkNotNull(prepared.raw) { "complete() before execute()" }
+		frames += rollout.frames.size
+		reused += rollout.reusedFrames
 		if (rollout.frames.isNotEmpty()) {
 			val siblings = recentRollouts.getOrPut(anchor) { ArrayDeque(SIBLINGS_PER_ANCHOR) }
 			if (siblings.size == SIBLINGS_PER_ANCHOR) siblings.removeFirst()

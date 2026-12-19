@@ -262,6 +262,8 @@ internal class PlanningJob(
 	}
 
 	private fun walk(follower: CoarseFollower): PathPlanResult {
+		fun gcMillis() = java.lang.management.ManagementFactory.getGarbageCollectorMXBeans().sumOf { it.collectionTime.coerceAtLeast(0L) }
+		val gcStart = gcMillis()
 		val startedNanos = System.nanoTime()
 		return walkHorizon(
 			follower.route, journey.planner(leg), preparation.initial, preparation.profile, snapshot, preparation.seedConfig, execution,
@@ -278,6 +280,9 @@ internal class PlanningJob(
 			probe = probe,
 			onConcluded = {
 				record(it)
+				LOG.info("Trajectory elapsedMs={} batchMs={} certificationMs={} frames={} reused={} jvmGcMs={}",
+					(System.nanoTime() - startedNanos) / 1e6, it.batchNanos / 1e6, it.certificationNanos / 1e6,
+					it.rolloutFrames, it.reusedFrames, gcMillis() - gcStart)
 				if (LOG.isDebugEnabled) {
 					val elapsed = (System.nanoTime() - startedNanos).coerceAtLeast(1L)
 					val runtime = Runtime.getRuntime()

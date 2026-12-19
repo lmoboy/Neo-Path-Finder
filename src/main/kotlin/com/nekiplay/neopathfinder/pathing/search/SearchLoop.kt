@@ -341,13 +341,17 @@ internal class SearchLoop(
 
 	private var finishing = false
 
+	private var batchNanos = 0L
+
 	private fun expand(batch: List<AnchorRollout.PreparedRollout>) {
+		val began = System.nanoTime()
 		if (batch.size > 1 && crew != null) {
 			val round = crew.start(rollouts, batch)
 			val next = selectBatch()
 			if (next == null) finishing = true else ahead = next
 			crew.finish(round)
 		} else batch.forEach { rollouts.execute(it) }
+		batchNanos += System.nanoTime() - began
 		for (prepared in batch) {
 			if (!frontier.canReach(prepared.anchor)) continue
 			val outcome = rollouts.complete(prepared)
@@ -723,6 +727,10 @@ internal class SearchLoop(
 
 	private fun stats(): SearchStats = SearchStats(
 		exit = exit,
+		batchNanos = batchNanos,
+		certificationNanos = certifier.elapsedNanos,
+		rolloutFrames = rollouts.frames,
+		reusedFrames = rollouts.reused,
 		expansions = budget.count,
 		windowExpansions = budget.inWindow,
 		windowBudget = searchConfig.maxExpansions,

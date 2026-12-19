@@ -38,6 +38,7 @@ data class TrajectoryRollout(
 	val frames: List<SimulatedTrajectoryFrame>,
 	val termination: TrajectoryRolloutTermination,
 	val edits: List<FrameEdit> = emptyList(),
+	val reusedFrames: Int = 0,
 ) {
 	fun editsBefore(frameCount: Int): List<CellEdit> = edits.filter { it.frame < frameCount }.map { it.cell }
 
@@ -58,6 +59,7 @@ object TrajectoryRolloutEngine {
 		require(frameCount >= 0) { "frameCount must be non-negative" }
 
 		var simulator: MovementSimulator? = null
+		var reusedFrames = 0
 		var shared = siblings
 		val frames = ArrayList<SimulatedTrajectoryFrame>(frameCount)
 		var current = initialState
@@ -69,7 +71,7 @@ object TrajectoryRolloutEngine {
 			input.use?.let { use ->
 				val editable = world as? EditableEnvironment
 				val applied = editable?.let { DoorRules.edits(it, current, profile, use) }
-					?: return TrajectoryRollout(initialState, frames, TrajectoryRolloutTermination.Rejected(frame, RefusedUseException(use)), edits)
+					?: return TrajectoryRollout(initialState, frames, TrajectoryRolloutTermination.Rejected(frame, RefusedUseException(use)), edits, reusedFrames)
 				if (applied.isNotEmpty()) {
 					world = editable.edited(applied)
 					applied.mapTo(edits) { FrameEdit(frame, it) }
@@ -86,6 +88,7 @@ object TrajectoryRolloutEngine {
 						SimulatedTrajectoryFrame(frame, input, match.state.copy(rotation = turned, turn = profile.turnBetween(current.rotation, turned)))
 					}
 					current = reused.state
+					reusedFrames++
 					frames += reused
 					if (observer?.invoke(reused) == true) break
 					continue
@@ -110,6 +113,7 @@ object TrajectoryRolloutEngine {
 						else -> TrajectoryRolloutTermination.Rejected(frame, failure)
 					},
 					edits = edits,
+					reusedFrames = reusedFrames,
 				)
 			}
 			current = next
@@ -122,6 +126,7 @@ object TrajectoryRolloutEngine {
 			initialState = initialState,
 			frames = frames,
 			termination = TrajectoryRolloutTermination.Completed,
+			reusedFrames = reusedFrames,
 			edits = edits,
 		)
 	}

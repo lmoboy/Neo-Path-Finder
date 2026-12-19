@@ -51,7 +51,19 @@ internal class Certifier(
 		}
 	}
 
+	var elapsedNanos = 0L
+		private set
+
 	fun certify(solution: Solution): MotionPlanResult {
+		val start = System.nanoTime()
+		return try {
+			replaySolution(solution)
+		} finally {
+			elapsedNanos += System.nanoTime() - start
+		}
+	}
+
+	private fun replaySolution(solution: Solution): MotionPlanResult {
 		if (cancelled()) return MotionPlanResult.Cancelled
 		val inputs = solution.inputs
 		val tape = InputTape(inputs)

@@ -79,6 +79,10 @@ data class SearchStats(
 	val graftAttempts: Int = 0,
 	val grafts: Int = 0,
 	val plantFailure: String? = null,
+	val batchNanos: Long = 0,
+	val certificationNanos: Long = 0,
+	val rolloutFrames: Long = 0,
+	val reusedFrames: Long = 0,
 ) {
 	override fun toString(): String = buildString {
 		append("exit=").append(exit)
