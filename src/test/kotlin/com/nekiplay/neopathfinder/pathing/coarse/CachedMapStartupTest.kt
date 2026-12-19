@@ -1,0 +1,111 @@
+package com.nekiplay.neopathfinder.pathing.coarse
+
+import com.lambda.interaction.managers.rotating.Rotation
+import com.nekiplay.neopathfinder.pathing.actions.MotionConstraints
+import com.nekiplay.neopathfinder.pathing.actions.SimpleMoveOptions
+import com.nekiplay.neopathfinder.pathing.core.Stance
+import com.nekiplay.neopathfinder.pathing.physics.MovementSimulationState
+import com.nekiplay.neopathfinder.pathing.physics.PlayerPhysicsProfile
+import com.nekiplay.neopathfinder.pathing.session.CoarseFollower
+import com.nekiplay.neopathfinder.pathing.session.CoarseService
+import com.nekiplay.neopathfinder.pathing.session.walkHorizon
+import com.nekiplay.neopathfinder.pathing.world.snapshot.BlockPhysicsTable
+import com.nekiplay.neopathfinder.pathing.world.snapshot.ImmutableSnapshotSection
+import com.nekiplay.neopathfinder.pathing.world.snapshot.SectionDerivation
+import com.nekiplay.neopathfinder.pathing.world.snapshot.SimulationSnapshotBounds
+import com.nekiplay.neopathfinder.pathing.world.snapshot.SnapshotBlockPhysics
+import com.nekiplay.neopathfinder.pathing.world.store.TerrainDiskCache
+import com.nekiplay.neopathfinder.pathing.world.streaming.PathingWorld
+import com.nekiplay.neopathfinder.pathing.world.streaming.TerrainSource
+import net.minecraft.SharedConstants
+import net.minecraft.core.SectionPos
+import net.minecraft.server.Bootstrap
+import net.minecraft.world.level.EmptyBlockGetter
+import net.minecraft.world.level.chunk.LevelChunkSection
+import net.minecraft.world.phys.Vec3
+import org.junit.Assume.assumeTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import java.io.File
+
+/** Optional issue #13 replay. Measures first certification, excluding the client tick and server. */
+class CachedMapStartupTest {
+	@get:Rule val folder = TemporaryFolder()
+
+	@Test
+	fun cachedMapStartup() {
+		val source = System.getenv("NEOPATH_BENCHMARK_CHUNKS")
+		assumeTrue("Set NEOPATH_BENCHMARK_CHUNKS to the issue #13 chunks directory", !source.isNullOrBlank())
+		SharedConstants.tryDetectVersion()
+		Bootstrap.bootStrap()
+		check(File(source).copyRecursively(folder.root.resolve("chunks")))
+		val options = SimpleMoveOptions(
+			jumpPenaltyTicks = 20.0, maxWalkOffDepth = SimpleMoveOptions.FULL_WALK_OFF_DEPTH,
+			maxDropSpan = SimpleMoveOptions.FULL_DROP_SPAN, maxJumpDrop = SimpleMoveOptions.FULL_JUMP_DROP,
+		)
+		CoarsePlanningState.prewarm(options)
+		val start = Stance(34, 202, -173)
+		val goal = Stance(-102, 142, 112)
+		val bounds = SimulationSnapshotBounds(-256, 0, -320, 191, 255, 271)
+		TerrainDiskCache(folder.root.toPath(), 0, 16, 4903).use { cache ->
+			repeat(3) { run ->
+				val begin = System.nanoTime()
+				fun elapsed() = (System.nanoTime() - begin) / 1e6
+				val world = PathingWorld(bounds, CachedSource(cache), options.hazards)
+				val leg = CoarsePlanningState(world.snapshot, options, start, goal)
+				CoarseService(world, listOf(leg), listOf(start), 250_000).use { service ->
+					service.start()
+					fun awaitStart() = requireNotNull(service.awaitRoute(0, start, { elapsed() > 8400 }))
+					val frame = awaitStart()
+					check(frame.provisional && frame.route.goal == goal)
+					println("BENCH run=$run nodes=${frame.route.nodes.size} cost=${frame.route.lowerBoundTicks} routeMs=${elapsed()} ${world.terrainLedger()}")
+					for (speed in listOf(0.4, 0.37514)) {
+						check(awaitStart() === frame)
+						val profile = PlayerPhysicsProfile(speed, 0.3, 0.08, 0.42, 0.6, 0.0, false, 0.6, 1.8)
+						val initial = MovementSimulationState.synthetic(profile, Vec3(34.5, 202.0, -172.5), Rotation.ZERO)
+						var published = false
+						CoarseFollower(service, world, world.snapshot, 0, frame).use { follower ->
+							walkHorizon(
+								frame.route, leg.planner, initial, profile, world.snapshot,
+								MotionConstraints(jumpPenaltyTicks = 20.0, maxYawDegreesPerFrame = 40.0, sprintModes = listOf(false)),
+								publish = { path, _ ->
+									check(path.plan.frames.any { it.state.position.distanceToSqr(initial.position) > 0.01 })
+									println("BENCH speed=$speed certifiedMs=${elapsed()} frames=${path.plan.frames.size}")
+									published = true
+								},
+								started = System.currentTimeMillis(), cancelled = { published || elapsed() > 8400 },
+								world = follower, field = follower.field, legs = follower, parallelism = 2,
+							)
+						}
+						check(published && elapsed() <= 8400) { "Certification exceeded the startup budget at speed $speed" }
+					}
+				}
+				world.close()
+			}
+		}
+	}
+
+	private class CachedSource(val cache: TerrainDiskCache) : TerrainSource {
+		override fun isReadable(chunkX: Int, chunkZ: Int) = cache.hasChunk(chunkX, chunkZ)
+		override fun mayLoad(chunkX: Int, chunkZ: Int) = false
+		override fun derive(sectionKey: Long, table: BlockPhysicsTable): ImmutableSnapshotSection? {
+			val x = SectionPos.x(sectionKey)
+			val y = SectionPos.y(sectionKey)
+			val z = SectionPos.z(sectionKey)
+			val chunk = cache.loadChunk(x, z) ?: return null
+			val states = chunk.states[y] ?: return ImmutableSnapshotSection.uniform(SnapshotBlockPhysics.AIR)
+			return SectionDerivation.derive(states, table, x * 16, y * 16, z * 16, EmptyBlockGetter.INSTANCE)
+		}
+		override fun physicsAt(x: Int, y: Int, z: Int, table: BlockPhysicsTable) = null
+		override fun chunkFlags(chunkX: Int, chunkZ: Int, table: BlockPhysicsTable) = cache.flags
+		override fun readableFlags(table: BlockPhysicsTable) = cache.flags
+		override fun forEachReadableChunk(action: (Int, Int) -> Unit) = cache.forEachChunk(action)
+		override fun attach(chunkX: Int, chunkZ: Int) = false
+		override fun detach(chunkX: Int, chunkZ: Int, sections: Array<LevelChunkSection>?) = longArrayOf()
+		override val playerChunkX = 2
+		override val playerChunkZ = -11
+		override val viewDistance = 8
+		override fun isOnClientThread() = false
+	}
+}

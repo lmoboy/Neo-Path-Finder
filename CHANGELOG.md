@@ -6,6 +6,7 @@ which are not part of this pathfinder-only build. They have been removed.
 ## Unreleased
 
 ### Performance
+- Benchmark certified movement on cached terrain before and after a speed change. (#13)
 - Start long cached routes with a bounded forward search while D* Lite repairs the full graph. (#13)
 - Keep compatible route graphs across speed changes and resimulate movement. (#13)
 - Size rollout batches by movement demand and drop unclaimed work on cancellation. (#11)
