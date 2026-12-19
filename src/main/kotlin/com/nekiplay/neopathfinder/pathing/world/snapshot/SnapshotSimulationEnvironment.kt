@@ -311,6 +311,8 @@ class SnapshotSimulationEnvironment internal constructor(
 		val maxZ = Mth.floor(query.maxZ + Vanilla.COLLISION_EPSILON)
 		val pos = BlockPos.MutableBlockPos()
 		for (y in minY - 1..maxY + 1) {
+			// A collision halo below the build floor cannot contribute a shape.
+			if (y < minY && y < bounds.minY) continue
 			val marginY = if (y < minY || y > maxY) 1 else 0
 			for (z in minZ - 1..maxZ + 1) {
 				val marginYZ = marginY + if (z < minZ || z > maxZ) 1 else 0
