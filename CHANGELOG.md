@@ -6,6 +6,7 @@ which are not part of this pathfinder-only build. They have been removed.
 ## Unreleased
 
 ### Performance
+- Provide first guidance across flat ground while D* Lite computes alternatives. (#4)
 - Allow six-tick grounded starts and refill movement as the runway shrinks. (#3)
 - Log first input, displacement, batch and certification times, frame reuse and JVM collection time. (#2)
 - Retry early movement candidates when the search passes the publication cap. (#1)

@@ -29,6 +29,26 @@ class CoarsePlannerTest {
 	}
 
 	@Test
+	fun straightWalkChecksEachCellBeforePublishing() {
+		val start = Stance(0, 0, 0)
+		val goal = Stance(0, 0, 256)
+		val library = CoarsePlanningState.libraryFor(SimpleMoveOptions())
+		val planner = CoarsePlanner(WarmFlatView(), library, start, goal)
+		val began = System.nanoTime()
+		val route = requireNotNull(planner.straightWalk(start, 1) { false })
+		val labels = route.walkLabels()
+		println("straightWalkMs=" + (System.nanoTime() - began) / 1e6)
+		assertEquals(256, route.edges.size)
+		assertTrue(labels.maps(start))
+		assertEquals(0.0, labels.label(goal, SpeedClass.STOPPED), 0.0)
+		assertNull(planner.straightWalk(start, 1) { true })
+		val gap = object : CoarseVoxelView by WarmFlatView() {
+			override fun isKnown(x: Int, y: Int, z: Int) = z != 120
+		}
+		assertNull(CoarsePlanner(gap, library, start, goal).straightWalk(start, 1) { false })
+	}
+
+	@Test
 	fun flatRouteReachesGoalAndReusesSearch() {
 		val library = CoarsePlanningState.libraryFor(SimpleMoveOptions())
 		val start = Stance(0, 0, 0)

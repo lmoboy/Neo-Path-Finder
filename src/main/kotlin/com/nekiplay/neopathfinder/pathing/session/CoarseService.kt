@@ -1,6 +1,8 @@
 package com.nekiplay.neopathfinder.pathing.session
 
 import com.lambda.Lambda
+import com.nekiplay.neopathfinder.pathing.coarse.straightWalk
+import com.nekiplay.neopathfinder.pathing.coarse.walkLabels
 import com.nekiplay.neopathfinder.pathing.coarse.CoarsePlanner
 import com.nekiplay.neopathfinder.pathing.coarse.CoarsePlanningState
 import com.nekiplay.neopathfinder.pathing.coarse.CoarseRoutePlan
@@ -317,6 +319,10 @@ internal class CoarseService(
 		val start = starts[leg]
 		backlogs[leg] = timings.measure("sync") { planner.continueSync(SYNC_SLICE_STANCES, near = start) }
 		if (backlogs[leg]) dirty[leg] = true
+		if (!backlogs[leg] && lock.withLock { frames[leg] == null }) {
+			val direct = timings.measure("corridor") { planner.straightWalk(start, revision, ::closed) }
+			if (direct != null && !closed) publish(leg, start, direct, timings, direct.walkLabels())
+		}
 		val repair = timings.measure("repair") { planner.repair(maxExpansions = expansionBudget, cancelled = ::closed) }
 		if (closed) return
 		if (!repair.converged && !repair.provenUnreachable) {
@@ -359,14 +365,14 @@ internal class CoarseService(
 		}
 	}
 
-	private fun publish(leg: Int, start: Stance, route: CoarseRoutePlan, timings: PhaseTimings) {
+	private fun publish(leg: Int, start: Stance, route: CoarseRoutePlan, timings: PhaseTimings, initial: FieldLabels? = null) {
 		val planner = legs[leg].planner
 		val frame = Frame(
 			sequence = ++sequence,
 			start = start,
 			goal = legs[leg].goal,
 			route = route,
-			labels = timings.measure("labels") {
+			labels = initial ?: timings.measure("labels") {
 				val body = lock.withLock { request }?.takeIf { it.leg == leg }?.stance ?: start
 				planner.labels(listOf(start, body), route.nodes, LABEL_RADIUS_BLOCKS, ROUTE_LABEL_BAND_BLOCKS, LABEL_HEIGHT_BLOCKS)
 			},
