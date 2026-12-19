@@ -111,7 +111,24 @@ internal class Finisher(
 		}
 	}
 
-	fun brakeToStop(anchor: ValueAnchor): Solution? = (hoverBrake(anchor) ?: groundBrake(anchor) ?: floatBrake(anchor))?.takeUnless(::restsBeforeLongDive)
+	fun brakeToStop(anchor: ValueAnchor): Solution? {
+		// Stopping at a tunnel mouth loses the downward velocity needed to enter it.
+		// Keep searching for a certified stop on the far side instead.
+		if (anchor.state.touchingWater && diveAhead(anchor.stance)) return null
+		val stop = hoverBrake(anchor) ?: groundBrake(anchor) ?: floatBrake(anchor) ?: return null
+		val end = stop.tailFrames.lastOrNull()?.state ?: anchor.state
+		if (end.touchingWater && diveAhead(stanceOf(end))) return null
+		return stop.takeUnless(::restsBeforeLongDive)
+	}
+
+	private fun diveAhead(stance: Stance): Boolean {
+		val ahead = field.chain(stance, null, 6)
+		for (step in ahead) {
+			if (DiveMovement.submerged(field.view, step.x, step.y, step.z)) return true
+			if (field.view.medium(step.x, step.y, step.z) != Medium.WATER) break
+		}
+		return false
+	}
 
 	private fun restsBeforeLongDive(solution: Solution): Boolean {
 		val state = solution.tailFrames.lastOrNull()?.state ?: solution.anchor.state

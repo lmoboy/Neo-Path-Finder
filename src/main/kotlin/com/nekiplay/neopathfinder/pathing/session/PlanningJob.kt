@@ -111,6 +111,16 @@ internal class PlanningJob(
 			System.currentTimeMillis() - preparation.startedMillis, world.terrainLedger(),
 		)
 		if (rehearsal != null) return rehearse(frame).also { enter("finished: ${it::class.simpleName}") }
+		frame.route.swimExit()?.let { exit ->
+			val revision = world.revision
+			val crossing = try {
+				swimCrossing(preparation, snapshot, coarse.moves, exit, revision, rootEdits(), cancelled)
+			} catch (_: SimulationEnvironmentException) {
+				null
+			}
+			LOG.info("Swim crossing {} -> {} certified={} revisionStable={}", start, exit, crossing != null, revision == world.revision)
+			if (crossing != null && revision == world.revision && !cancelled()) return PathPlanResult.Planned(crossing)
+		}
 		return CoarseFollower(coarse, world, snapshot, leg, frame, preparation.initial.air, preparation.profile.canDrown, keepsWalkedFrames = preparation.liveImprover, avoidsMobs = !throughMobs).use { follower ->
 			walk(follower).let { if (it is PathPlanResult.Failed && !throughMobs && mobsOnRoute(follower)) it.copy(mobs = true) else it }.also {
 				enter("finished: ${it::class.simpleName}")

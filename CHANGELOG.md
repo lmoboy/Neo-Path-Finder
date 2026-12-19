@@ -20,6 +20,7 @@ which are not part of this pathfinder-only build. They have been removed.
 - Keep up to 256 recent chunks in memory per terrain cache.
 
 ### Fixes
+- Verify short dives through to dry ground with or without sprinting. (#3)
 - Ignore collision margins below the world floor while checking query bounds. (#7)
 - Require matching movement state and goals before replaying a cached trajectory.
 - Reuse freed chunk space and prune old regions during play.

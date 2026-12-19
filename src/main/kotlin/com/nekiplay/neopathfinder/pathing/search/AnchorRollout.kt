@@ -258,6 +258,17 @@ internal class AnchorRollout(
 
 		val frames = rollout.frames
 
+		// An upright diver occupies two water cells. The graph can omit the
+		// lower one at the build floor. Keep the exact frame for simulation.
+		if (action is TrajectoryDecision.Dive && eventStance.y + 1 == action.step.y &&
+			frames.last().state.touchingWater && !frames.last().state.swimming &&
+			field.view.medium(eventStance.x, eventStance.y, eventStance.z) == Medium.WATER &&
+			field.view.medium(eventStance.x, action.step.y, eventStance.z) == Medium.WATER
+		) {
+			val upper = eventStance.offset(0, 1, 0)
+			if (upper != anchor.stance && field.isStance(upper) && field.isMapped(upper)) eventStance = upper
+		}
+
 		var cornerCatch = 0
 		if (!field.isStance(eventStance)) {
 			val supported = supportedStanceOf(frames.last().state)

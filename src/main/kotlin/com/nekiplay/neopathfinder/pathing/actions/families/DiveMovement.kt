@@ -191,6 +191,10 @@ object DiveMovement : Movement {
 			if (!submerged(view, node.x, node.y, node.z)) break
 			aim = node
 		}
+		// Upright swimmers need two clear cells underneath a low ceiling.
+		if (!context.constraints.sprintModes.first() && view.medium(to.x, to.y + 1, to.z) != Medium.WATER &&
+			!view.voxel(to.x, to.y + 1, to.z).fullyPassable && view.medium(to.x, to.y - 1, to.z) == Medium.WATER
+		) aim = aim.copy(y = minOf(to.y - 1, aim.y))
 		val reach = maxOf(abs(to.x - from.x), abs(to.y - from.y), abs(to.z - from.z))
 		return listOf(TrajectoryDecision.Dive(to, surface = !submerged(view, to.x, to.y, to.z), aim = aim, reach = reach))
 	}
@@ -300,6 +304,9 @@ object DiveMovement : Movement {
 
 	override fun completed(context: CompletionContext): Boolean =
 		context.stance != context.body.stance && refilled(context) &&
+				// Bobbing across a block boundary is not progress on a horizontal dive.
+				(context.decision.step.y != context.body.stance.y ||
+					context.stance.x != context.body.stance.x || context.stance.z != context.body.stance.z) &&
 				(context.observed.touchingWater || context.observed.onGround && context.stance == context.decision.step) &&
 				abs(context.stance.x - context.decision.step.x) <= 1 &&
 				abs(context.stance.y - context.decision.step.y) <= 1 &&

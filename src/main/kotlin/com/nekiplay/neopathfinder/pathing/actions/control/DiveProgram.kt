@@ -47,7 +47,7 @@ internal class DiveProgram(decision: TrajectoryDecision.Dive, context: ProgramCo
 			forward = 1.0,
 			sprint = sprint,
 			jump = if (observed.swimming) (!surface || shaft) && dy > maxOf(SWIM_MARGIN, coast) else dy > RISE_WITH_JUMP,
-			sneak = (if (observed.swimming) dy < minOf(-SWIM_MARGIN, coast) else sprint && dy <= 0.0 && !observed.onGround) && !clippedOverDrop(observed),
+			sneak = (if (observed.swimming) dy < minOf(-SWIM_MARGIN, coast) else dy <= 0.0 && !observed.onGround) && !clippedOverDrop(observed),
 			rotation = turning.turn(observed, Rotation(yaw, pitch)),
 		)
 	}
