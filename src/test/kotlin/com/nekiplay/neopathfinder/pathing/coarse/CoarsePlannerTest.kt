@@ -12,6 +12,30 @@ import org.junit.Test
 
 class CoarsePlannerTest {
 	@Test
+	fun forwardGuidanceDetoursAndHonorsCancellation() {
+		val start = Stance(0, 0, 0)
+		val goal = Stance(70, 0, 6)
+		val view = object : CoarseVoxelView by WarmFlatView() {
+			override fun isKnown(x: Int, y: Int, z: Int) = x != 20 || z >= 10
+			override fun entityAt(x: Int, y: Int, z: Int) = x == 40 && z < 12
+		}
+		val planner = CoarsePlanner(view, CoarsePlanningState.libraryFor(SimpleMoveOptions()), start, goal)
+		assertNull(planner.initialRoute(start, 1) { true })
+		val route = requireNotNull(planner.initialRoute(start, 2) { false })
+		assertEquals(2L, route.snapshotRevision)
+		assertEquals(start, route.nodes.first())
+		assertEquals(goal, route.goal)
+		assertTrue(route.nodes.all { view.isKnown(it.x, it.y, it.z) && !view.entityAt(it.x, it.y, it.z) })
+		assertTrue(route.edges.all { it.standingStart && it.flips.isEmpty() })
+		assertEquals(route.edges.flatMapTo(HashSet()) { it.readSet }, route.dependencies)
+		assertEquals(route.edges.sumOf { it.lowerBoundTicks }, route.lowerBoundTicks, 1e-8)
+		val unknownGoal = object : CoarseVoxelView by WarmFlatView() {
+			override fun isKnown(x: Int, y: Int, z: Int) = x < goal.x
+		}
+		assertNull(CoarsePlanner(unknownGoal, planner.moves, start, goal).initialRoute(start, 2) { false })
+	}
+
+	@Test
 	fun publishesWithoutParkingAfterInitialDelay() {
 		var published = false
 		val config = com.nekiplay.neopathfinder.pathing.search.SearchConfig(

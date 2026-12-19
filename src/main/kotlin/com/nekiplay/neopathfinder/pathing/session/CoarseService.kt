@@ -2,6 +2,7 @@ package com.nekiplay.neopathfinder.pathing.session
 
 import com.lambda.Lambda
 import com.nekiplay.neopathfinder.pathing.core.PathingChunk
+import com.nekiplay.neopathfinder.pathing.coarse.initialRoute
 import com.nekiplay.neopathfinder.pathing.coarse.ChunkRoutes
 import com.nekiplay.neopathfinder.pathing.coarse.straightWalk
 import com.nekiplay.neopathfinder.pathing.coarse.walkLabels
@@ -49,6 +50,7 @@ internal class CoarseService(
 		val labels: FieldLabels,
 		val anchorCount: Int,
 		val publishedNanos: Long,
+		val provisional: Boolean = false,
 	)
 
 	private class Request(val leg: Int, val stance: Stance, val speed: SpeedClass)
@@ -175,14 +177,14 @@ internal class CoarseService(
 		return lock.withLock { standing(leg) }?.takeIf { it.labels.maps(start) }
 	}
 
-	fun awaitRoute(leg: Int, start: Stance, cancelled: () -> Boolean, arrives: (Stance) -> Boolean = { it == goals[leg] }): Frame? {
+	fun awaitRoute(leg: Int, start: Stance, cancelled: () -> Boolean, requireSettled: Boolean = false, arrives: (Stance) -> Boolean = { it == goals[leg] }): Frame? {
 		val goal = goals[leg]
 		val waitUntil = System.nanoTime() + FULL_ROUTE_WAIT_MILLIS * 1_000_000L
 		var frame: Frame? = null
 		var hopelessSince = 0L
 		while (!cancelled() && !closed) {
 			follow(leg, start, SpeedClass.STOPPED)
-			val next = awaitFrame(leg, ROUTE_POLL_MILLIS) { it.start == start && it !== frame }
+			val next = awaitFrame(leg, ROUTE_POLL_MILLIS) { it.start == start && it !== frame && (!requireSettled || !it.provisional) }
 			if (next != null) {
 				frame = next
 				if (arrives(next.route.goal) || !awaitsGoalChunk(goal)) return next
@@ -333,9 +335,13 @@ internal class CoarseService(
 							?: search.find(start, revision, stop)
 					}
 			}
-			if (direct != null && !closed) {
-				publish(leg, start, direct, timings, direct.walkLabels())
-				world?.navigation?.remember(direct.nodes)
+			val guidance = direct ?: timings.measure("forward") {
+				val started = System.nanoTime()
+				planner.initialRoute(start, revision) { closed || System.nanoTime() - started >= FORWARD_BUDGET_NANOS }
+			}
+			if (guidance != null && !closed) {
+				publish(leg, start, guidance, timings, guidance.walkLabels())
+				if (direct != null) world?.navigation?.remember(direct.nodes)
 			}
 		}
 		val repair = timings.measure("repair") { planner.repair(maxExpansions = expansionBudget, cancelled = ::closed) }
@@ -393,6 +399,7 @@ internal class CoarseService(
 			},
 			anchorCount = planner.anchorCount,
 			publishedNanos = System.nanoTime(),
+			provisional = initial != null,
 		)
 		lock.withLock {
 			frames[leg] = frame
@@ -410,6 +417,7 @@ internal class CoarseService(
 	}
 
 	internal companion object {
+		const val FORWARD_BUDGET_NANOS = 3_500_000_000L
 		const val FULL_ROUTE_WAIT_MILLIS = 8_000L
 		const val HOPELESS_MILLIS = 1_000L
 		const val ROUTE_POLL_MILLIS = 100L

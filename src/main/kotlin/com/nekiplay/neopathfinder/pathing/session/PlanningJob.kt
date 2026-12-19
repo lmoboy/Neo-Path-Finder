@@ -121,6 +121,16 @@ internal class PlanningJob(
 			LOG.info("Swim crossing {} -> {} certified={} revisionStable={}", start, exit, crossing != null, revision == world.revision)
 			if (crossing != null && revision == world.revision && !cancelled()) return PathPlanResult.Planned(crossing)
 		}
+		val result = follow(frame)
+		if (result !is PathPlanResult.Failed || !frame.provisional || publications != 0 || cancelled()) return result
+		// Sparse guidance can miss a necessary detour. Retry with full labels
+		// only if no input has been issued from this search.
+		enter("awaiting full route after provisional search")
+		val repaired = coarse.awaitRoute(leg, start, cancelled, requireSettled = true) ?: return result
+		return if (cancelled()) PathPlanResult.Cancelled else follow(repaired)
+	}
+
+	private fun follow(frame: CoarseService.Frame): PathPlanResult {
 		return CoarseFollower(coarse, world, snapshot, leg, frame, preparation.initial.air, preparation.profile.canDrown, keepsWalkedFrames = preparation.liveImprover, avoidsMobs = !throughMobs).use { follower ->
 			walk(follower).let { if (it is PathPlanResult.Failed && !throughMobs && mobsOnRoute(follower)) it.copy(mobs = true) else it }.also {
 				enter("finished: ${it::class.simpleName}")
