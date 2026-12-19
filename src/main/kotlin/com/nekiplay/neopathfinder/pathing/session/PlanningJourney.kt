@@ -22,6 +22,7 @@ internal class PlanningJourney private constructor(
 	val world: PathingWorld,
 	val terrain: TerrainRecorder?,
 	remembered: BaritoneCache?,
+	requestedNanos: Long,
 ) {
 	var goal: Stance = origin.finalGoal
 		private set
@@ -45,7 +46,7 @@ internal class PlanningJourney private constructor(
 
 	val coarse = CoarseService(
 		world, goals, { buildLegs(remembered) }, starts, origin.coarseExpansionBudget,
-		expandsField = !origin.routeOnly,
+		expandsField = !origin.routeOnly, requestedNanos = requestedNanos, startupOptions = origin.moveOptions,
 	).also { it.start() }
 
 	private val toggleOriginals = ConcurrentHashMap<Long, Boolean>()
@@ -124,16 +125,18 @@ internal class PlanningJourney private constructor(
 		private const val PREWARM_MARGIN_X = 16
 		private const val PREWARM_MARGIN_Z = 4
 
-		fun open(preparation: PlanningPreparation, player: LocalPlayer): PlanningJourney {
+		fun open(preparation: PlanningPreparation, player: LocalPlayer, requestedNanos: Long = System.nanoTime()): PlanningJourney {
 			val terrain = preparation.dumpDirectory?.let { TerrainRecorder(player.level(), TerrainStores.of(player.level())) }
 			val source = MinecraftTerrainSource(
 				player.level() as ClientLevel, player, preparation.moveOptions.avoidMobs,
 				searchDistance = preparation.searchDistance,
 			)
-			source.prewarm(listOf(preparation.start) + preparation.waypoints + listOf(preparation.finalGoal), PREWARM_MARGIN_X, PREWARM_MARGIN_Z)
+			val points = listOf(preparation.start) + preparation.waypoints + listOf(preparation.finalGoal)
+			if (CoarseService.elevated(points[0], points[1])) source.prewarm(points, 2, 2)
+			else source.prewarm(points, PREWARM_MARGIN_X, PREWARM_MARGIN_Z)
 			val world = PathingWorld(preparation.bounds, source, preparation.moveOptions.hazards, terrain)
 			val remembered = if (preparation.useBaritoneCache) BaritoneCache.of(player.level()) else null
-			return PlanningJourney(preparation, world, terrain, remembered)
+			return PlanningJourney(preparation, world, terrain, remembered, requestedNanos)
 		}
 	}
 }

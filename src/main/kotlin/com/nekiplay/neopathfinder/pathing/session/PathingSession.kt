@@ -84,7 +84,8 @@ class PathingSession internal constructor(
 
 	fun isFinished(request: PathingRequest): Boolean = !(active && this.request === request)
 
-	private var startedNanos = 0L
+	internal var startedNanos = 0L
+		private set
 	private var firstInputPosition: Vec3? = null
 	private var moved = false
 

@@ -3,6 +3,7 @@ package com.nekiplay.neopathfinder.pathing.coarse
 import com.lambda.interaction.managers.rotating.Rotation
 import com.nekiplay.neopathfinder.pathing.actions.MotionConstraints
 import com.nekiplay.neopathfinder.pathing.actions.SimpleMoveOptions
+import com.nekiplay.neopathfinder.pathing.core.MovementId
 import com.nekiplay.neopathfinder.pathing.core.Stance
 import com.nekiplay.neopathfinder.pathing.physics.MovementSimulationState
 import com.nekiplay.neopathfinder.pathing.physics.PlayerPhysicsProfile
@@ -28,11 +29,23 @@ class SwimTest {
 	@Test
 	fun crossWithSprinting() = crossSubmergedTunnel(true)
 
-	private fun crossSubmergedTunnel(sprint: Boolean) {
-		val library = CoarsePlanningState.libraryFor(SimpleMoveOptions())
+	@Test
+	fun elevatedRouteCrossesWaterAndGap() {
+		val start = Stance(7, -60, 7)
+		val goal = Stance(7, -59, 38)
+		val planner = CoarsePlanner(tunnel(true), CoarsePlanningState.libraryFor(SimpleMoveOptions()), start, goal)
+		assertTrue(approachRoute(planner.view, planner.moves, start, goal, 1) { true } == null)
+		val route = requireNotNull(approachRoute(planner.view, planner.moves, start, goal, 1) { false })
+		assertTrue(route.nodes.first() == start && route.goal == goal)
+		assertTrue(route.edges.any { it.movement == MovementId.DIVE })
+		assertTrue(route.edges.any { it.movement == MovementId.JUMP && it.from.z <= 28 && it.to.z >= 32 })
+		assertTrue(route.edges.all { it.standingStart && it.flips.isEmpty() })
+	}
+
+	private fun tunnel(withGap: Boolean = false): SnapshotSimulationEnvironment {
 		val water = SnapshotBlockPhysics(Shapes.empty(), coarseVoxel = CoarseVoxel.WATER, water = WaterPhysics(1f, Vec3.ZERO))
 		val bounds = SimulationSnapshotBounds(-32, -64, -32, 48, 0, 64)
-		val view = SnapshotSimulationEnvironment.synthetic(
+		return SnapshotSimulationEnvironment.synthetic(
 			bounds,
 			buildMap {
 				for (x in 6..8) for (z in 0..28) for (y in -64..-61) {
@@ -45,9 +58,18 @@ class SwimTest {
 					}
 					put(BlockPos(x, y, z), if (y >= -60 - depth) water else SnapshotBlockPhysics.FULL_CUBE)
 				}
+				if (withGap) {
+					for (z in 32..38) put(BlockPos(7, if (z < 36) -61 else -60, z), SnapshotBlockPhysics.FULL_CUBE)
+				}
 				for (x in 6..8) for (z in 14..16) for (y in -59..-55) put(BlockPos(x, y, z), SnapshotBlockPhysics.FULL_CUBE)
 			},
 		)
+	}
+
+	private fun crossSubmergedTunnel(sprint: Boolean) {
+		val library = CoarsePlanningState.libraryFor(SimpleMoveOptions())
+		val view = tunnel()
+		val bounds = view.bounds
 		val planner = CoarsePlanner(view, library, Stance(7, -60, 9), Stance(7, -60, 22))
 		assertTrue(planner.repair().converged)
 		planner.expandSearchField()

@@ -80,7 +80,13 @@ class MotionTemplate internal constructor(
 		return edge.copy(lowerBoundTicks = edge.lowerBoundTicks + FLIP_TICKS * flipped.units, readSet = edge.readSet + flipped.states.keys, flips = flipped.states)
 	}
 
-	private fun evaluate(view: CoarseVoxelView, origin: Stance, ledges: Boolean = true): CoarseEdge? {
+	// The first guide can omit ledge launches, ceiling tricks and block edits.
+	internal fun directEdge(view: CoarseVoxelView, origin: Stance): CoarseEdge? {
+		val edge = evaluate(view, origin, ledges = false, directOnly = true) ?: return null
+		return edge.takeIf { Flips.units(view, origin.x, origin.y, origin.z, sweptOffsets, sweptBounds).isEmpty() || clearSweep(view, origin) }
+	}
+
+	private fun evaluate(view: CoarseVoxelView, origin: Stance, ledges: Boolean = true, directOnly: Boolean = false): CoarseEdge? {
 		if (!matches(view, origin)) return if (ledges && undecided(view, origin)) ledgeEdge(view, origin) else null
 		val spec = arc ?: return if (realRise(view, origin) > maxRise) null else edgeOf(origin, ticks(view, origin), probeReads = null)
 		val launchOffset = surfaceOffset(view, origin)
@@ -92,7 +98,7 @@ class MotionTemplate internal constructor(
 		val riseHeight = realRise(view, origin)
 		spec.riseAdmission?.let { admits -> if (!admits(riseHeight)) return if (ledges) ledgeEdge(view, origin) else null }
 		val momentum = spec.runUpNeeded?.invoke(riseHeight) == true
-		val probed = JumpArcProbe.probe(view, origin, dx, dz, riseHeight, spec.modes, launchHeight = origin.y + launchOffset, everyLaunch = !momentum)
+		val probed = JumpArcProbe.probe(view, origin, dx, dz, riseHeight, spec.modes, launchHeight = origin.y + launchOffset, everyLaunch = !momentum, directOnly = directOnly)
 			?: return if (ledges) ledgeEdge(view, origin) else null
 		if (probed.solution.mode.jumps && Footing.involvesPartial(view, origin.x, origin.y, origin.z) && !launchesFromFooting(view, origin, probed.solution)) return if (ledges) ledgeEdge(view, origin) else null
 		val detour = probed.solution.via?.detour(dx, dz, probed.solution.lateralOffset) ?: 0.0

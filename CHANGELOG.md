@@ -6,6 +6,7 @@ which are not part of this pathfinder-only build. They have been removed.
 ## Unreleased
 
 ### Performance
+- Search backward from elevated goals through jumps and water before graph setup. (#13)
 - Benchmark certified movement on cached terrain before and after a speed change. (#13)
 - Start long cached routes with a bounded forward search while D* Lite repairs the full graph. (#13)
 - Keep compatible route graphs across speed changes and resimulate movement. (#13)

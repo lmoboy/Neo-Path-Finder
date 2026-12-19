@@ -131,7 +131,7 @@ internal class PlanningLauncher(private val walk: PathingSession) {
 		with(walk) { tread() }
 		val currentJourney = walk.journey?.takeIf { it.compatibleWith(preparation) } ?: run {
 			walk.journey?.cancel()
-			PlanningJourney.open(preparation, player).also { walk.journey = it }
+			PlanningJourney.open(preparation, player, walk.startedNanos).also { walk.journey = it }
 		}
 		val cached = if (walk.rehearsal == null) currentJourney.cachedPlan(preparation) else null
 		if (cached != null && with(walk.alignment) { startDrift(cached) <= AlignmentController.START_DRIFT_TOLERANCE }) {

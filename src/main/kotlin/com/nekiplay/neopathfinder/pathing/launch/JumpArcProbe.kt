@@ -272,7 +272,8 @@ object JumpArcProbe {
 		modes: List<LaunchMode> = LaunchMode.entries,
 		launchHeight: Double = from.y.toDouble(),
 		everyLaunch: Boolean = true,
-	): Probed<LaunchSolution>? = probed { reads -> solve(view, from, dx, dz, modes, riseHeight, launchHeight, everyLaunch, reads) }
+		directOnly: Boolean = false,
+	): Probed<LaunchSolution>? = probed { reads -> solve(view, from, dx, dz, modes, riseHeight, launchHeight, everyLaunch, reads, directOnly) }
 
 	private fun solve(
 		view: CoarseVoxelView,
@@ -284,6 +285,7 @@ object JumpArcProbe {
 		launchHeight: Double,
 		everyLaunch: Boolean,
 		reads: LongOpenHashSet?,
+		directOnly: Boolean,
 	): LaunchSolution? {
 		val arcs by lazy(LazyThreadSafetyMode.NONE) { ArcSweep(view, from, dx, dz, reads) }
 		val planar = launchHeight == from.y.toDouble()
@@ -302,13 +304,14 @@ object JumpArcProbe {
 			when (val sweep = sweep(candidate)) {
 				Sweep.Clear -> return solution
 				Sweep.Blocked -> {}
-				Sweep.Partial -> dodge(solution, launchHeight, arcs)?.let { return it }
+				Sweep.Partial -> if (!directOnly) dodge(solution, launchHeight, arcs)?.let { return it }
 				is Sweep.Clipped -> if (clipped == null) {
 					clipped = candidate
 					clip = sweep
 				}
 			}
 		}
+		if (directOnly) return null
 		if (free.isNotEmpty() && modes.any { it.jumps }) {
 			for (headroom in ceilingLevels(view, from, dx, dz, launchHeight, reads)) {
 				for (candidate in candidates(from, dx, dz, modes, riseHeight, headroom)) {
