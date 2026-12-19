@@ -277,12 +277,17 @@ class SnapshotSimulationEnvironment internal constructor(
 	}
 
 	override fun isSpaceEmpty(box: AABB): Boolean {
-		val query = Shapes.create(box)
-		val shapes = ArrayList<VoxelShape>()
+		var query: VoxelShape? = null
+		var empty = true
+		// Still visit every dependency, including unavailable sections.
 		forEachCollisionShape(box) { pos, shape ->
-			shapes += shape.move(pos.x.toDouble(), pos.y.toDouble(), pos.z.toDouble())
+			if (empty) {
+				val target = query ?: Shapes.create(box).also { query = it }
+				val moved = shape.move(pos.x.toDouble(), pos.y.toDouble(), pos.z.toDouble())
+				empty = !Shapes.joinIsNotEmpty(moved, target, BooleanOp.AND)
+			}
 		}
-		return shapes.none { shape -> Shapes.joinIsNotEmpty(shape, query, BooleanOp.AND) }
+		return empty
 	}
 
 	fun trackingView(): TrackedSnapshotSimulationEnvironment = TrackedSnapshotSimulationEnvironment(this)

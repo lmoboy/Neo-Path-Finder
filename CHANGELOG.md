@@ -6,6 +6,7 @@ which are not part of this pathfinder-only build. They have been removed.
 ## Unreleased
 
 ### Performance
+- Allocate edit buffers on demand and shrink initial frame storage. (#8)
 - Skip empty collision sets and horizontal clipping after a flat landing. (#7)
 - Skip blocked jump presses and retain delayed launches and water movement. (#6)
 - Reuse identical inputs up to the first divergence or interaction. (#5)

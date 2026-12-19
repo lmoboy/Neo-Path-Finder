@@ -29,6 +29,26 @@ class MovementSimulatorTest {
 	}
 
 	@Test
+	fun profileShortRollouts() {
+		if (System.getenv("NEOPATH_PROFILE_RUNS") == null) return
+		val bean = java.lang.management.ManagementFactory.getThreadMXBean() as? com.sun.management.ThreadMXBean ?: return
+		if (!bean.isThreadAllocatedMemoryEnabled) return
+		val input = InputTape(List(40) { MovementSimulationInput(forward = 1.0) })
+		val prefix = FramePrefixes(1)
+		prefix.record(TrajectoryRolloutEngine.rollout(start, profile, Floor, input, 8).frames)
+		fun run() = TrajectoryRolloutEngine.rollout(start, profile, Floor, input, 40, prefix) { it.index == 5 }
+		repeat(5000) { run() }
+		val gc = java.lang.management.ManagementFactory.getGarbageCollectorMXBeans()
+		val before = gc.sumOf { it.collectionTime }
+		val bytes = bean.currentThreadAllocatedBytes
+		var frames = 0
+		repeat(50000) { frames += run().frames.size }
+		val allocated = bean.currentThreadAllocatedBytes - bytes
+		println("shortRolloutBytesPerFrame=${allocated.toDouble() / frames} gcMs=${gc.sumOf { it.collectionTime } - before}")
+		assertEquals(300000, frames)
+	}
+
+	@Test
 	fun indexedFramesStopAtTheFirstDifferentInput() {
 		val forward = MovementSimulationInput(forward = 1.0)
 		val index = FramePrefixes(1)
