@@ -71,6 +71,7 @@ which are not part of this pathfinder-only build. They have been removed.
   state match.
 
 ### Changes
+- Save loaded chunks and block changes even when pathfinding is idle.
 - `MixinDeltaTimer` now only caps catch-up ticks while a pathing session is active.
 - Removed dead legacy rotation, keybind, strafe, render, tick-watch, and egress classes
   and their mixins (`RotationHandler`, `MotionUpdateEvent`, `AngleUtil`, `KeyBindUtil`,

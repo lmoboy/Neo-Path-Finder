@@ -1,5 +1,6 @@
 package com.nekiplay.neopathfinder.pathing.world.streaming
 
+import com.nekiplay.neopathfinder.pathing.world.store.ChunkRecorder
 import net.minecraft.network.protocol.game.CommonPlayerSpawnInfo
 
 /**
@@ -27,7 +28,16 @@ object WorldSpawnInfo {
 		private set
 
 	@JvmStatic
+	fun reset() {
+		known = false
+		seed = 0L
+		seaLevel = 0
+		flat = false
+	}
+
+	@JvmStatic
 	fun record(info: CommonPlayerSpawnInfo) {
+		ChunkRecorder.finishWorld()
 		seed = info.seed()
 		seaLevel = info.seaLevel()
 		flat = info.isFlat()

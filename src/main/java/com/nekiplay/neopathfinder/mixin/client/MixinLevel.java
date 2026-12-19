@@ -1,5 +1,7 @@
 package com.nekiplay.neopathfinder.mixin.client;
 
+import com.nekiplay.neopathfinder.pathing.world.store.ChunkRecorder;
+import net.minecraft.client.multiplayer.ClientLevel;
 import com.lambda.event.EventFlow;
 import com.lambda.event.events.WorldEvent;
 import com.nekiplay.neopathfinder.util.PacketGate;
@@ -27,6 +29,9 @@ public abstract class MixinLevel {
 
     @Inject(method = "updatePOIOnBlockStateChange", at = @At("TAIL"))
     private void neopathfinder$blockChanged(BlockPos pos, BlockState oldState, BlockState newState, CallbackInfo ci) {
+        if (oldState != newState && (Object) this instanceof ClientLevel world) {
+            ChunkRecorder.changed(world, pos);
+        }
         if (!PacketGate.worldEvents) return;
         if (oldState != newState) {
             EventFlow.INSTANCE.post(new WorldEvent.BlockUpdate.Client((Level) (Object) this, pos, oldState, newState));

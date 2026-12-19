@@ -76,7 +76,8 @@ Short trips, waypoint routes, rehearsals and unsuitable starts use normal planni
 
 ## Terrain cache
 
-Chunks copied for planning are written asynchronously to a versioned binary cache
+Every client chunk load queues a snapshot, even with no path active. A background
+writer saves compressed block states, including water, to the binary cache
 under `neopathfinder/cache/terrain-cache/v1/dv<dataVersion>/` and loaded again on later
 sessions, so planning can use remembered terrain without waiting for a live chunk copy.
 
@@ -84,13 +85,15 @@ sessions, so planning can use remembered terrain without waiting for a live chun
 - Servers use `servers/<address-hash>/<world>/<dimension>_y<minY>_h<height>/`, where the
   world folder records the login/respawn seed, flat flag, and sea level. Realms use the
   same layout under `realms/`. Different dimensions, heights, and reported worlds on the
-  same server therefore keep separate caches.
+  same server therefore keep separate caches. Proxy instances with identical metadata
+  share a cache and may return stale terrain outside live chunks.
 - Chunk files are region files with a small binary index and compressed section payloads.
 - A parked journey also keeps its latest certified trajectory, so an identical follow-up
   request can start immediately while normal live planning continues in the background.
-- Live chunks are always read from the live world and refresh the cache. Block changes
-  and newly loaded chunks invalidate cached entries, and cached chunks are replaced when
-  the server sends live data. Writes are deduplicated and capped per world scope.
+- Live chunks take priority. Block updates queue a fresh copy once per dirty chunk.
+  The client budgets 2 ms per tick for copies and captures pending changes on unload.
+  Each cache keeps up to 256 recent snapshots in memory and 512 MiB on disk.
+  The Baritone cache toggle only controls imports from Baritone.
 
 ## Rotation modes and profiles
 

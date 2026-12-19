@@ -73,8 +73,6 @@ internal class MinecraftTerrainSource(
 
 	private val snapshotLock = Any()
 
-	private val refreshed = HashSet<Long>()
-
 	/** Immutable copied chunk sections used by planner threads instead of reading live chunks. */
 	@Volatile
 	private var snapshots: Map<Long, ChunkSnapshot> = emptyMap()
@@ -272,7 +270,6 @@ internal class MinecraftTerrainSource(
 		val chunkX = x shr 4
 		val chunkZ = z shr 4
 		invalidateSnapshots(chunkX, chunkZ, 1)
-		disk?.invalidate(chunkX, chunkZ)
 	}
 
 	override fun forEachReadableChunk(action: (chunkX: Int, chunkZ: Int) -> Unit) {
@@ -298,8 +295,6 @@ internal class MinecraftTerrainSource(
 		val key = PathingChunk.key(chunkX, chunkZ)
 		if (!admitted.add(key)) return true
 		invalidateSnapshots(chunkX, chunkZ, 0)
-		val cache = disk
-		if (cache != null && cache.hasChunk(chunkX, chunkZ)) cache.invalidate(chunkX, chunkZ)
 		if (!detachOrder.remove(key)) return false
 		detached = detached.clone().apply { remove(key) }
 		return true
@@ -309,8 +304,6 @@ internal class MinecraftTerrainSource(
 		val key = PathingChunk.key(chunkX, chunkZ)
 		if (!admitted.remove(key)) return LongArray(0)
 		invalidateSnapshots(chunkX, chunkZ, 0)
-		val cache = disk
-		if (cache != null && key !in refreshed && cache.hasChunk(chunkX, chunkZ)) cache.invalidate(chunkX, chunkZ)
 		if (sections == null) return longArrayOf(key)
 		val next = detached.clone()
 		next.put(key, sections)
@@ -531,10 +524,6 @@ internal class MinecraftTerrainSource(
 			sections += snapshot.sectionsCopied
 		}
 		installSnapshots(built, overwrite = true)
-		for ((key, snapshot) in built) {
-			refreshed += key
-			disk?.store(key.toInt(), (key ushr 32).toInt(), snapshot.states)
-		}
 		return true
 	}
 

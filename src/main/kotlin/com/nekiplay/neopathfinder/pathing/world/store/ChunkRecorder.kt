@@ -1,0 +1,80 @@
+package com.nekiplay.neopathfinder.pathing.world.store
+
+import com.lambda.Lambda.LOG
+import com.nekiplay.neopathfinder.pathing.core.PathingChunk
+import net.minecraft.client.multiplayer.ClientLevel
+import net.minecraft.core.BlockPos
+import net.minecraft.world.level.chunk.LevelChunk
+import net.minecraft.world.level.chunk.status.ChunkStatus
+
+/** Client thread only. Keep live chunks here until copied, never on the file writer. */
+object ChunkRecorder {
+	private var level: ClientLevel? = null
+	private var cache: TerrainDiskCache? = null
+	private val dirty = LinkedHashMap<Long, LevelChunk>()
+
+	@JvmStatic
+	fun loaded(world: ClientLevel, chunk: LevelChunk) {
+		if (world !== level) {
+			finishWorld()
+			level = world
+		}
+		if (cache == null) cache = TerrainDiskCache.forWorld(world)
+		dirty[PathingChunk.key(chunk.pos.x, chunk.pos.z)] = chunk
+	}
+
+	@JvmStatic
+	fun changed(world: ClientLevel, pos: BlockPos) {
+		if (level != null && world !== level) return
+		val x = pos.x shr 4
+		val z = pos.z shr 4
+		val key = PathingChunk.key(x, z)
+		if (key in dirty) return
+		val chunk = world.chunkSource.getChunk(x, z, ChunkStatus.FULL, false) ?: return
+		loaded(world, chunk)
+	}
+
+	@JvmStatic
+	fun unloaded(world: ClientLevel, chunk: LevelChunk) {
+		if (world !== level) return
+		if (dirty.remove(PathingChunk.key(chunk.pos.x, chunk.pos.z), chunk)) capture(chunk)
+	}
+
+	@JvmStatic
+	fun tick() {
+		if (dirty.isEmpty()) return
+		val deadline = System.nanoTime() + 2_000_000L
+		val iterator = dirty.values.iterator()
+		while (iterator.hasNext() && cache?.canStore == true) {
+			capture(iterator.next())
+			iterator.remove()
+			if (System.nanoTime() >= deadline) break
+		}
+	}
+
+	@JvmStatic
+	fun finishWorld() {
+		dirty.values.forEach(::capture)
+		dirty.clear()
+		level = null
+		cache = null
+	}
+
+	private fun capture(chunk: LevelChunk) {
+		val target = cache ?: return
+		val pos = chunk.pos
+		try {
+			val sections = chunk.sections
+			val states = Array(sections.size) { i ->
+				val section = sections[i]
+				if (section.hasOnlyAir()) null else section.states.copy()
+			}
+			// Tick processing yields under backpressure. Unloads and disconnects
+			// must hand off their last snapshot before the level is released.
+			target.store(pos.x, pos.z, states, waitForSlot = true)
+		} catch (error: RuntimeException) {
+			target.invalidate(pos.x, pos.z)
+			LOG.warn("Could not copy terrain at $pos", error)
+		}
+	}
+}

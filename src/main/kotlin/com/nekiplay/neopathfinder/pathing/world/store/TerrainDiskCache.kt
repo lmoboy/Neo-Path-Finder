@@ -78,10 +78,12 @@ internal class TerrainDiskCache(
 		}
 	}
 
+	val canStore: Boolean get() = slots.availablePermits() > 0
+
 	@Synchronized
-	fun store(chunkX: Int, chunkZ: Int, states: Array<PalettedContainer<BlockState>?>) {
+	fun store(chunkX: Int, chunkZ: Int, states: Array<PalettedContainer<BlockState>?>, waitForSlot: Boolean = false) {
 		if (closed || states.size != sectionCount) return
-		if (!slots.tryAcquire()) {
+		if (waitForSlot) slots.acquireUninterruptibly() else if (!slots.tryAcquire()) {
 			LOG.warn("Terrain writer full. Invalidating chunk {}, {}", chunkX, chunkZ)
 			invalidate(chunkX, chunkZ)
 			return
@@ -592,6 +594,12 @@ internal class TerrainDiskCache(
 				priority = Thread.MIN_PRIORITY
 				writerThread = this
 			}
+		}
+
+		@JvmStatic
+		fun shutdown() {
+			closeAll()
+			WRITER.submit {}.get()
 		}
 
 		@JvmStatic
