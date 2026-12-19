@@ -6,6 +6,7 @@ which are not part of this pathfinder-only build. They have been removed.
 ## Unreleased
 
 ### Performance
+- Retry early movement candidates when the search passes the publication cap. (#1)
 - Keep up to 256 recent chunks in memory per terrain cache.
 
 ### Fixes

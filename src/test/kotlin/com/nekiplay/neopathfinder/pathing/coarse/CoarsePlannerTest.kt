@@ -12,6 +12,18 @@ import org.junit.Test
 
 class CoarsePlannerTest {
 	@Test
+	fun publishesWithoutParkingAfterInitialDelay() {
+		var published = false
+		val config = com.nekiplay.neopathfinder.pathing.search.SearchConfig(
+			maxExpansions = 512, horizonCommitFrames = 2, minCommitExpansions = 64, localHorizonFrames = 0,
+		)
+		MoveLibraryPrewarm.warmPlanner(SimpleMoveOptions(), config) { path, arrives ->
+			if (!arrives && path.plan.frames.isNotEmpty()) published = true
+		}
+		assertTrue(published)
+	}
+
+	@Test
 	fun warmupRunsTrajectorySearch() {
 		assertNotNull(MoveLibraryPrewarm.warmPlanner(SimpleMoveOptions()))
 	}

@@ -39,7 +39,11 @@ object MoveLibraryPrewarm {
 		thread.start()
 	}
 
-	internal fun warmPlanner(options: SimpleMoveOptions): MotionPlanResult? {
+	internal fun warmPlanner(
+		options: SimpleMoveOptions,
+		config: SearchConfig = SearchConfig(maxExpansions = 512),
+		onPublish: ((MotionPlanResult.Success, Boolean) -> Unit)? = null,
+	): MotionPlanResult? {
 		val library = CoarsePlanningState.libraryFor(options)
 		// Exercise snapshot reads, graph repair, rollout and certification away from the live world.
 		val view = SnapshotSimulationEnvironment.synthetic(
@@ -55,7 +59,7 @@ object MoveLibraryPrewarm {
 		val initial = MovementSimulationState.synthetic(profile, Vec3(0.5, 0.0, 0.5), Rotation.ZERO)
 		return SearchLoop(
 			route, library.catalog, planner.valueField(), initial, profile, view,
-			MotionConstraints(), SearchConfig(maxExpansions = 512),
+			MotionConstraints(), config, onPublish,
 		).run()
 	}
 }
