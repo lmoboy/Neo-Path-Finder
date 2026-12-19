@@ -1,6 +1,7 @@
 package com.nekiplay.neopathfinder.pathing.session
 
 import com.lambda.Lambda
+import com.nekiplay.neopathfinder.pathing.coarse.ChunkRoutes
 import com.nekiplay.neopathfinder.pathing.coarse.straightWalk
 import com.nekiplay.neopathfinder.pathing.coarse.walkLabels
 import com.nekiplay.neopathfinder.pathing.coarse.CoarsePlanner
@@ -320,7 +321,13 @@ internal class CoarseService(
 		backlogs[leg] = timings.measure("sync") { planner.continueSync(SYNC_SLICE_STANCES, near = start) }
 		if (backlogs[leg]) dirty[leg] = true
 		if (!backlogs[leg] && lock.withLock { frames[leg] == null }) {
-			val direct = timings.measure("corridor") { planner.straightWalk(start, revision, ::closed) }
+			val direct = timings.measure("corridor") {
+				planner.straightWalk(start, revision, ::closed)
+					?: run {
+						val deadline = System.nanoTime() + 25_000_000L
+						ChunkRoutes(planner).find(start, revision, { closed || System.nanoTime() >= deadline })
+					}
+			}
 			if (direct != null && !closed) publish(leg, start, direct, timings, direct.walkLabels())
 		}
 		val repair = timings.measure("repair") { planner.repair(maxExpansions = expansionBudget, cancelled = ::closed) }

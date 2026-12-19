@@ -29,6 +29,25 @@ class CoarsePlannerTest {
 	}
 
 	@Test
+	fun chunkSearchCrossesBoundariesAndDetoursAroundMissingTerrain() {
+		val start = Stance(-18, 0, 0)
+		val goal = Stance(37, 0, 8)
+		val view = object : CoarseVoxelView by WarmFlatView() {
+			override fun isKnown(x: Int, y: Int, z: Int) = x != 0 || z >= 8
+		}
+		val planner = CoarsePlanner(view, CoarsePlanningState.libraryFor(SimpleMoveOptions()), start, goal)
+		val search = ChunkRoutes(planner)
+		for (weight in listOf(1.0, 1.5)) {
+			val began = System.nanoTime()
+			val route = requireNotNull(search.find(start, 1, { false }, weight))
+			println("chunkWeight=$weight ticks=${route.lowerBoundTicks} ms=" + (System.nanoTime() - began) / 1e6)
+			assertEquals(goal, route.goal)
+			assertTrue(route.nodes.all { view.isKnown(it.x, it.y, it.z) })
+		}
+		assertNull(search.find(start, 1, { true }))
+	}
+
+	@Test
 	fun straightWalkChecksEachCellBeforePublishing() {
 		val start = Stance(0, 0, 0)
 		val goal = Stance(0, 0, 256)
