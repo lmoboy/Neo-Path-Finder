@@ -27,6 +27,10 @@ data class SearchConfig(
 		require(maxTemperature > 0.0 && maxTemperature <= 1.0)
 	}
 
+	internal fun firstWalkFrames() = minOf(horizonCommitFrames, 6)
+
+	internal fun needsRefill(remaining: Int) = remaining <= maxOf(horizonRunwayFrames, horizonCommitFrames)
+
 	fun localHorizon(route: CoarseRoutePlan): Int =
 		if (localHorizonFrames > 0) localHorizonFrames + route.edges.count { it.movement == MovementId.CLIMB } * CLIMB_WINDOW_FRAMES
 		else 0

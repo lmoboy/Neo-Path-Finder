@@ -219,7 +219,12 @@ internal class SearchLoop(
 			}
 		}
 		val tip = publications.tip ?: return null
-		val urgent = tip.elapsed - executing <= searchConfig.horizonCommitFrames
+		val remaining = tip.elapsed - executing
+		if (!searchConfig.needsRefill(remaining)) {
+			budget.restartWindow()
+			return null
+		}
+		val urgent = remaining <= minOf(searchConfig.horizonCommitFrames, 8)
 		if (!urgent) budget.restartWindow()
 		val extended = publisher.commit(urgent = urgent, along = incumbent.best?.anchor)
 		if (!extended && urgent) {

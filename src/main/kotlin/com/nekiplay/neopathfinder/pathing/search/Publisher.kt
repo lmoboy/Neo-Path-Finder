@@ -85,8 +85,13 @@ internal class Publisher(
 		if (!field.guide(anchor.stance, SpeedClass.STOPPED).isFinite()) return refuse(Refusal.UNSTOPPABLE)
 		if (incumbent.best?.anchor?.descendsFrom(anchor) == false) return refuse(Refusal.OFF_INCUMBENT)
 		if (tip == null) {
-			if (anchor.elapsed < searchConfig.horizonCommitFrames && (anchor.decision as? TrajectoryDecision.Fall)?.water != true) return
-			if (!firstPublicationDue()) return deferPrefix(anchor)
+			val walking = anchor.decision?.movement == MovementId.WALK && anchor.state.onGround && !anchor.state.touchingWater
+			val minimum = if (walking) searchConfig.firstWalkFrames() else searchConfig.horizonCommitFrames
+			if (anchor.elapsed < minimum && (anchor.decision as? TrajectoryDecision.Fall)?.water != true) return
+			// A grounded prefix can start early only after the same braking and replay checks.
+			if (!firstPublicationDue() && !(walking && live && clock.elapsedMillis() >= searchConfig.safePrefixDelayMillis)) {
+				return deferPrefix(anchor)
+			}
 			if (remaining <= FIRST_PUBLISH_MIN_REMAINING_TICKS) return
 		} else {
 			if (!publications.upToDate) return refuse(Refusal.UNJUDGED)
