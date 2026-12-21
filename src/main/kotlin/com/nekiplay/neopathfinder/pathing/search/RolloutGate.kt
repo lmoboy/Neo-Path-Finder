@@ -36,6 +36,7 @@ internal class RolloutGate(
 		frameCount: Int,
 		descentAllowance: Double = 0.0,
 		world: SnapshotSimulationEnvironment = environment,
+		allowDeferredStop: Boolean = true,
 	): GatedRollout {
 		val evaluator = RolloutEvaluator(
 			from, points, route.goalPoint, config,
@@ -70,7 +71,8 @@ internal class RolloutGate(
 				is RolloutVerdict.Continue -> false
 			}
 		}
-		if (stopFrame == null && failure == null && deferred >= 0 && deferred == rollout.frames.lastIndex) stopFrame = deferred
+		// A shortened comparison horizon must not count an unfinished door action as a stop.
+		if (allowDeferredStop && stopFrame == null && failure == null && deferred >= 0 && deferred == rollout.frames.lastIndex) stopFrame = deferred
 		val diagnostic = if (stopFrame != null) null else failure ?: evaluator.terminalDiagnostic(rollout)
 		return GatedRollout(rollout, stopFrame, failure != null, diagnostic)
 	}

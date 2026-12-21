@@ -75,7 +75,9 @@ internal class Finisher(
 
 		var best: Candidate? = null
 		for (approach in grid) {
-			val frames = terminalRun(anchor, chain, points, approach) ?: continue
+			// Candidate.beats ranks length first. Keep equal-length stops for tie breaks.
+			val horizon = best?.frames?.size ?: config.maxFrames
+			val frames = terminalRun(anchor, chain, points, approach, horizon) ?: continue
 			val candidate = Candidate(
 				approach, frames,
 				collisions = anchor.collisionEvents + collisionEvents(anchor.state, frames),
@@ -241,6 +243,7 @@ internal class Finisher(
 		chain: List<Stance>,
 		points: List<HorizontalPoint>,
 		approach: TerminalApproach,
+		horizon: Int,
 	): List<SimulatedTrajectoryFrame>? {
 		val world = anchor.worldOver(environment)
 		val follower = CorridorFollowerProgram(chain, approach, config)
@@ -250,7 +253,7 @@ internal class Finisher(
 		val steering = anchor.inputs.lastOrNull()?.steering
 		val program = if (targets.isEmpty() && originals.isNullOrEmpty() && steering == null) follower
 		else Toggling(follower, world, gate.profile, config.turning, targets, chain, originals, steering)
-		val gated = gate.run(anchor.state, points, program, config.maxFrames, world = world)
+		val gated = gate.run(anchor.state, points, program, horizon, world = world, allowDeferredStop = horizon == config.maxFrames)
 		attempts.record(gated.rollout, gated.stopFrame != null, route.goalPoint, gated.diagnostic)
 		return gated.rollout.frames.takeIf { gated.stopFrame != null && !gated.failed }
 	}
