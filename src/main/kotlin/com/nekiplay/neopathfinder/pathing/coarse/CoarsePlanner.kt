@@ -501,7 +501,7 @@ class CoarsePlanner(
 		val origins = changed.map { moves.originsReading(it, view) }
 		if (changed.isNotEmpty()) {
 			val local = !arrivalsOnly && changed.all(::local)
-			val pending = pending[(if (arrivalsOnly) SyncMode.ARRIVED else if (local) SyncMode.LOCAL else SyncMode.CHANGED).ordinal]
+			val mode = if (arrivalsOnly) SyncMode.ARRIVED else if (local) SyncMode.LOCAL else SyncMode.CHANGED
 			if (local) pendingPullIns += origins
 			val shafted = edgeCache.shaftReaders(changed)
 			val falling = edgeCache.fallReaders(changed)
@@ -512,9 +512,22 @@ class CoarsePlanner(
 				val key = PackedStance.stanceKey(node)
 				if (CoarseEdgeCache.covers(origins, key) && !(arrivalsOnly && edgeCache.isComplete(key)) || edgeCache.fallsRead(falling, key) || edgeCache.chainsRead(changed, key) ||
 					CoarseEdgeCache.covers(shafted, key)
-				) pending.add(key)
+				) enqueueSync(mode, key)
 			}
 		}
+	}
+
+	// Both mutation modes refresh the same speed states as ARRIVED. Keep their
+	// distinct predecessor work, but never spend a second slot on arrival alone.
+	private fun enqueueSync(mode: SyncMode, key: Long) {
+		val queue = pending[mode.ordinal]
+		if (queue.contains(key)) return
+		if (mode == SyncMode.ARRIVED) {
+			if (pending[SyncMode.LOCAL.ordinal].contains(key) || pending[SyncMode.CHANGED.ordinal].contains(key)) return
+		} else {
+			pending[SyncMode.ARRIVED.ordinal].remove(key)
+		}
+		queue.add(key)
 	}
 
 	internal fun afterChange(maxStances: Int) {
@@ -528,7 +541,7 @@ class CoarsePlanner(
 	internal fun markForSync(stances: Iterable<Stance>) {
 		for (stance in stances) {
 			val key = PackedStance.stanceKey(PackedStance.pack(stance, SpeedClass.STOPPED))
-			if (search.isKnown(key) || search.isKnown(PackedStance.withSpeed(key, SpeedClass.MOVING))) pending[SyncMode.CHANGED.ordinal].add(key)
+			if (search.isKnown(key) || search.isKnown(PackedStance.withSpeed(key, SpeedClass.MOVING))) enqueueSync(SyncMode.CHANGED, key)
 		}
 	}
 
@@ -648,7 +661,7 @@ class CoarsePlanner(
 
 	private val pending = Array(SyncMode.entries.size) { LongOpenHashSet() }
 
-	private val pendingPullIns = ArrayList<CellBox>()
+	private val pendingPullIns = LinkedHashSet<CellBox>()
 
 	private val pullInScratch = EdgeList()
 }
