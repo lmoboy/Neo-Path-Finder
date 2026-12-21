@@ -253,6 +253,11 @@ class CoarsePlanner(
 		private val open = it.unimi.dsi.fastutil.longs.LongHeapPriorityQueue { a, b ->
 			search.heuristicToGoal(a).compareTo(search.heuristicToGoal(b))
 		}.apply { enqueue(root) }
+		// Defer off-corridor proof work without changing D* Lite keys or dropping
+		// any reachable node. An empty band alone cannot prove unreachability.
+		private val corridor = ForwardCorridor(PackedStance.stance(root), goalStance)
+		private val deferred = LongArrayList()
+		private var expanded = 0
 		private var reaching = false
 		private val scratch = EdgeList()
 
@@ -261,12 +266,23 @@ class CoarsePlanner(
 		fun exhausted(budget: Int): Boolean {
 			if (reaching) return false
 			repeat(budget) {
+				while (!corridor.unrestricted && (open.isEmpty || expanded >= corridor.limit)) {
+					if (open.isEmpty && deferred.isEmpty()) return true
+					corridor.widen()
+					for (i in 0 until deferred.size) open.enqueue(deferred.getLong(i))
+					deferred.clear()
+				}
 				if (open.isEmpty) return true
 				val node = open.dequeueLong()
 				if (search.rhs(node).isFinite()) {
 					reaching = true
 					return false
 				}
+				if (!corridor.unrestricted && !corridor.contains(PackedStance.stance(node))) {
+					deferred.add(node)
+					return@repeat
+				}
+				expanded++
 				scratch.clear()
 				graph.successorsInto(node, scratch)
 				for (i in 0 until scratch.size) {

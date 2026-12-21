@@ -81,10 +81,10 @@ internal fun CoarsePlanner.initialRoute(start: Stance, revision: Long, cancelled
 
 // Distance to the horizontal start–goal segment. Do not restrict height.
 // The final pass and the separate D* Lite repair can search outside all bands.
-private class ForwardCorridor(private val start: Stance, goal: Stance) {
+internal class ForwardCorridor(private val start: Stance, goal: Stance) {
 	private val dx = (goal.x - start.x).toDouble()
 	private val dz = (goal.z - start.z).toDouble()
-	private val lengthSquared = dx * dx + dz * dz // initialRoute requires at least 48 blocks.
+	private val lengthSquared = dx * dx + dz * dz
 	private var radius = 8
 	val unrestricted get() = radius > 32
 	val limit get() = radius * 64
@@ -97,7 +97,7 @@ private class ForwardCorridor(private val start: Stance, goal: Stance) {
 		if (unrestricted) return true
 		val x = at.x - start.x
 		val z = at.z - start.z
-		val t = ((x * dx + z * dz) / lengthSquared).coerceIn(0.0, 1.0)
+		val t = if (lengthSquared == 0.0) 0.0 else ((x * dx + z * dz) / lengthSquared).coerceIn(0.0, 1.0)
 		val offsetX = x - dx * t
 		val offsetZ = z - dz * t
 		return offsetX * offsetX + offsetZ * offsetZ <= radius * radius

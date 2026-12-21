@@ -6,6 +6,7 @@ which are not part of this pathfinder-only build. They have been removed.
 ## Unreleased
 
 ### Performance
+- Defer off-corridor reachability checks during graph repair and retain all detours.
 - Widen forward route searches from 8 to 32 blocks before allowing unrestricted detours.
 - Check forward route edges when selected and publish only verified transitions.
 - Revalidate saved routes across jumps, dives and chunk boundaries before graph setup. (#13)
