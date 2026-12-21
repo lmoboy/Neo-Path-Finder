@@ -18,6 +18,10 @@ internal fun CoarsePlanner.initialRoute(start: Stance, revision: Long, cancelled
 	class Step(val at: Stance, val via: CoarseEdge?, val parent: Step?, val cost: Double)
 	class Candidate(val at: Stance, val prefix: Step, val template: MotionTemplate?, val priority: Double)
 	val queue = PriorityQueue<Candidate>(compareBy { it.priority })
+	// Keep the boundary so detours can resume without repeating validated work.
+	// Limit each band even if the frontier never empties along a blocked wall.
+	val deferred = ArrayList<Candidate>()
+	val corridor = ForwardCorridor(start, goal)
 	val closed = HashSet<Stance>()
 	val steps = moves.templates.filter {
 		val span = maxOf(abs(it.dx), abs(it.dz))
@@ -28,10 +32,20 @@ internal fun CoarsePlanner.initialRoute(start: Stance, revision: Long, cancelled
 		}
 	}
 	queue.add(Candidate(start, Step(start, null, null, 0.0), null, 0.0))
-	while (queue.isNotEmpty() && closed.size < 12_000) {
+	while (closed.size < 12_000) {
 		if (cancelled()) return null
+		if (!corridor.unrestricted && (queue.isEmpty() || closed.size >= corridor.limit)) {
+			corridor.widen()
+			for (candidate in deferred) queue.add(candidate)
+			deferred.clear()
+		}
+		if (queue.isEmpty()) return null
 		val candidate = queue.poll()
 		if (candidate.at in closed) continue
+		if (!corridor.contains(candidate.at)) {
+			deferred.add(candidate)
+			continue
+		}
 		// A failed probe must not suppress a different incoming move to this stance.
 		// Only validated steps can be expanded, closed or published.
 		val template = candidate.template
@@ -63,4 +77,29 @@ internal fun CoarsePlanner.initialRoute(start: Stance, revision: Long, cancelled
 		}
 	}
 	return null
+}
+
+// Distance to the horizontal start–goal segment. Do not restrict height.
+// The final pass and the separate D* Lite repair can search outside all bands.
+private class ForwardCorridor(private val start: Stance, goal: Stance) {
+	private val dx = (goal.x - start.x).toDouble()
+	private val dz = (goal.z - start.z).toDouble()
+	private val lengthSquared = dx * dx + dz * dz // initialRoute requires at least 48 blocks.
+	private var radius = 8
+	val unrestricted get() = radius > 32
+	val limit get() = radius * 64
+
+	fun widen() {
+		radius *= 2
+	}
+
+	fun contains(at: Stance): Boolean {
+		if (unrestricted) return true
+		val x = at.x - start.x
+		val z = at.z - start.z
+		val t = ((x * dx + z * dz) / lengthSquared).coerceIn(0.0, 1.0)
+		val offsetX = x - dx * t
+		val offsetZ = z - dz * t
+		return offsetX * offsetX + offsetZ * offsetZ <= radius * radius
+	}
 }
