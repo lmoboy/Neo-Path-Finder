@@ -292,12 +292,18 @@ internal class CoarseService(
 			dirty[leg] = true
 		}
 		if (batch != null && !batch.isEmpty) {
+			val began = System.nanoTime()
 			revision = batch.revision
 			world?.navigation?.invalidate(batch.chunks + batch.mutations.map { PathingChunk.containing(it) })
 			val applied = HashSet<SharedEdges>()
 			for (leg in legs.indices) {
 				legs[leg].applyEvents(batch, maxStances = 0, applied = applied)
 				dirty[leg] = true
+			}
+			val elapsed = (System.nanoTime() - began) / 1e6
+			if (elapsed >= 50.0 || LOG.isDebugEnabled) {
+				LOG.info("Terrain invalidation revision={} chunks={} sections={} cells={} elapsedMs={}",
+					revision, batch.chunks.size, batch.sections.size, batch.mutations.size, elapsed)
 			}
 		}
 		val wanted = lock.withLock { request }

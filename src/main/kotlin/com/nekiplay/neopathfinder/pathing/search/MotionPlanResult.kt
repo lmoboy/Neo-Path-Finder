@@ -83,6 +83,10 @@ data class SearchStats(
 	val certificationNanos: Long = 0,
 	val rolloutFrames: Long = 0,
 	val reusedFrames: Long = 0,
+	val selectionNanos: Long = 0,
+	val finishRoundNanos: Long = 0,
+	val applicationNanos: Long = 0,
+	val rejectedBeforeDispatch: Long = 0,
 ) {
 	override fun toString(): String = buildString {
 		append("exit=").append(exit)

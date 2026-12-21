@@ -314,9 +314,10 @@ internal class PlanningJob(
 			probe = probe,
 			onConcluded = {
 				record(it)
-				LOG.info("Trajectory elapsedMs={} batchMs={} certificationMs={} frames={} reused={} jvmGcMs={}",
+				LOG.info("Trajectory elapsedMs={} batchMs={} certificationMs={} frames={} reused={} jvmGcMs={} selectionMs={} finishRoundMs={} applicationMs={} rejectedBeforeDispatch={}",
 					(System.nanoTime() - startedNanos) / 1e6, it.batchNanos / 1e6, it.certificationNanos / 1e6,
-					it.rolloutFrames, it.reusedFrames, gcMillis() - gcStart)
+					it.rolloutFrames, it.reusedFrames, gcMillis() - gcStart,
+					it.selectionNanos / 1e6, it.finishRoundNanos / 1e6, it.applicationNanos / 1e6, it.rejectedBeforeDispatch)
 				if (LOG.isDebugEnabled) {
 					val elapsed = (System.nanoTime() - startedNanos).coerceAtLeast(1L)
 					val runtime = Runtime.getRuntime()

@@ -290,7 +290,22 @@ internal class SearchLoop(
 		}
 	}
 
+	// Selection can overlap worker execution. These counters are not additive.
+	private var selectionNanos = 0L
+	private var finishRoundNanos = 0L
+	private var applicationNanos = 0L
+	private var rejectedBeforeDispatch = 0L
+
 	private fun selectBatch(): List<AnchorRollout.PreparedRollout>? {
+		val began = System.nanoTime()
+		try {
+			return collectBatch()
+		} finally {
+			selectionNanos += System.nanoTime() - began
+		}
+	}
+
+	private fun collectBatch(): List<AnchorRollout.PreparedRollout>? {
 		val batchSize = rolloutBatchSize(parallelism, needsMovement())
 		val batch = ArrayList<AnchorRollout.PreparedRollout>(batchSize)
 		while (batch.size < batchSize) {
@@ -311,6 +326,7 @@ internal class SearchLoop(
 			annealing.heat()
 			val prepared = rollouts.prepare(anchor, action)
 			if (prepared == null) {
+				rejectedBeforeDispatch++
 				applyRollout(anchor, action, Outcome.Rejected(TrajectoryDiagnostic.NoStop(0, 0.0, anchor.speed)))
 				reofferOrSpend(anchor)
 				continue
@@ -362,16 +378,20 @@ internal class SearchLoop(
 				if (next == null) finishing = true else ahead = next
 			}
 			val discard = finishing || cancelled()
+			val finishingAt = System.nanoTime()
 			crew.finish(round, discardPending = discard)
+			finishRoundNanos += System.nanoTime() - finishingAt
 			if (discard) return
 		} else batch.forEach { rollouts.execute(it) }
-		batchNanos += System.nanoTime() - began
+		val applyingAt = System.nanoTime()
+		batchNanos += applyingAt - began
 		for (prepared in batch) {
 			if (!frontier.canReach(prepared.anchor)) continue
 			val outcome = rollouts.complete(prepared)
 			applyRollout(prepared.anchor, prepared.action, outcome)
 			reofferOrSpend(prepared.anchor)
 		}
+		applicationNanos += System.nanoTime() - applyingAt
 	}
 
 	private fun conclude(stop: SearchExit): MotionPlanResult {
@@ -742,6 +762,10 @@ internal class SearchLoop(
 	private fun stats(): SearchStats = SearchStats(
 		exit = exit,
 		batchNanos = batchNanos,
+		selectionNanos = selectionNanos,
+		finishRoundNanos = finishRoundNanos,
+		applicationNanos = applicationNanos,
+		rejectedBeforeDispatch = rejectedBeforeDispatch,
 		certificationNanos = certifier.elapsedNanos,
 		rolloutFrames = rollouts.frames,
 		reusedFrames = rollouts.reused,
