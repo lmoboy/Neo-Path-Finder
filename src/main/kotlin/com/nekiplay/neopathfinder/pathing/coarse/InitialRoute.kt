@@ -1,6 +1,7 @@
 package com.nekiplay.neopathfinder.pathing.coarse
 
 import com.nekiplay.neopathfinder.pathing.actions.CoarseEdge
+import com.nekiplay.neopathfinder.pathing.actions.MotionTemplate
 import com.nekiplay.neopathfinder.pathing.core.MovementId
 import com.nekiplay.neopathfinder.pathing.core.Stance
 import com.nekiplay.neopathfinder.pathing.world.canStandAt
@@ -14,9 +15,9 @@ internal fun CoarsePlanner.initialRoute(start: Stance, revision: Long, cancelled
 	val terrain = view.cursor()
 	if (maxOf(abs(start.x - goal.x), abs(start.z - goal.z)) !in 48..1024 ||
 		!view.isKnown(goal.x, goal.y, goal.z)) return null
-	class Step(val at: Stance, val via: CoarseEdge?, val parent: Step?, val cost: Double, val priority: Double)
-	val queue = PriorityQueue<Step>(compareBy { it.priority })
-	val best = hashMapOf(start to 0.0)
+	class Step(val at: Stance, val via: CoarseEdge?, val parent: Step?, val cost: Double)
+	class Candidate(val at: Stance, val prefix: Step, val template: MotionTemplate?, val priority: Double)
+	val queue = PriorityQueue<Candidate>(compareBy { it.priority })
 	val closed = HashSet<Stance>()
 	val steps = moves.templates.filter {
 		val span = maxOf(abs(it.dx), abs(it.dz))
@@ -26,30 +27,39 @@ internal fun CoarsePlanner.initialRoute(start: Stance, revision: Long, cancelled
 			else -> false
 		}
 	}
-	queue.add(Step(start, null, null, 0.0, 0.0))
+	queue.add(Candidate(start, Step(start, null, null, 0.0), null, 0.0))
 	while (queue.isNotEmpty() && closed.size < 12_000) {
 		if (cancelled()) return null
-		val step = queue.poll()
-		if (!closed.add(step.at)) continue
+		val candidate = queue.poll()
+		if (candidate.at in closed) continue
+		// A failed probe must not suppress a different incoming move to this stance.
+		// Only validated steps can be expanded, closed or published.
+		val template = candidate.template
+		val parent = candidate.prefix
+		val step = if (template == null) parent else {
+			val edge = template.edge(terrain, parent.at) ?: continue
+			if (!edge.standingStart || edge.flips.isNotEmpty() || edge.to != candidate.at) continue
+			val verified = Step(edge.to, edge, parent, parent.cost + edge.lowerBoundTicks)
+			val priority = candidate.priority + (edge.lowerBoundTicks - template.minimumTicks)
+			if (priority > (queue.peek()?.priority ?: Double.POSITIVE_INFINITY)) {
+				queue.add(Candidate(edge.to, verified, null, priority))
+				continue
+			}
+			verified
+		}
+		closed.add(step.at)
 		if (step.at == goal) {
 			val edges = generateSequence(step) { it.parent }.mapNotNull { it.via }.toList().asReversed()
 			return CoarseRoutePlan(revision, listOf(start) + edges.map { it.to }, edges,
 				step.cost, edges.flatMapTo(HashSet()) { it.readSet })
 		}
-		for (template in steps) {
-			val target = step.at.offset(template.dx, template.dy, template.dz)
+		for (move in steps) {
+			val target = step.at.offset(move.dx, move.dy, move.dz)
 			if (target in closed || !view.isKnown(target.x, target.y, target.z) ||
 				view.entityAt(target.x, target.y, target.z) || !terrain.canStandAt(target.x, target.y, target.z)) continue
-			val edge = template.edge(terrain, step.at) ?: continue
-			val to = edge.to
-			if (!edge.standingStart || edge.flips.isNotEmpty() || to != target) continue
-			val cost = step.cost + edge.lowerBoundTicks
-			if (cost >= (best[to] ?: Double.POSITIVE_INFINITY)) continue
-			best[to] = cost
-			// Bias toward horizontal progress. These estimates only order the queue.
-			// The published costs come from the validated movement templates.
-			val remaining = hypot((goal.x - to.x).toDouble(), (goal.z - to.z).toDouble())
-			queue.add(Step(to, edge, step, cost, cost + 14.0 * remaining + 3.0 * abs(goal.y - to.y)))
+			val remaining = hypot((goal.x - target.x).toDouble(), (goal.z - target.z).toDouble())
+			val priority = step.cost + move.minimumTicks + 14.0 * remaining + 3.0 * abs(goal.y - target.y)
+			queue.add(Candidate(target, step, move, priority))
 		}
 	}
 	return null
