@@ -143,7 +143,7 @@ internal class AnchorRollout(
 		return Toggling(program, world, profile, config.turning, targets, chain, originals, steering)
 	}
 
-	fun execute(prepared: PreparedRollout) {
+	fun execute(prepared: PreparedRollout, round: RolloutCrew.Round? = null) {
 		val anchor = prepared.anchor
 		val action = prepared.action
 		val movement = prepared.movement
@@ -160,6 +160,7 @@ internal class AnchorRollout(
 			frameCount = prepared.frameCount,
 			prefixes = prepared.prefixes?.takeIf { it.revision == route.revision },
 		) { frame ->
+			if (round?.discarded == true) return@rollout true
 			when (val verdict = prepared.evaluator.observe(frame.index, frame.state)) {
 				is RolloutVerdict.Failed -> {
 					prepared.failure = verdict.diagnostic

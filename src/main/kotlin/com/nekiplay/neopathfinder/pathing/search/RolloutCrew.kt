@@ -12,6 +12,7 @@ internal class RolloutCrew(workers: Int) {
     class Round internal constructor() {
         @Volatile internal var rollouts: AnchorRollout? = null
         @Volatile internal var batch: List<AnchorRollout.PreparedRollout> = emptyList()
+        @Volatile internal var discarded = false
         internal val next = AtomicInteger()
         internal val unfinished = AtomicInteger()
     }
@@ -45,7 +46,8 @@ internal class RolloutCrew(workers: Int) {
 
     fun finish(current: Round, discardPending: Boolean = false) {
         if (discardPending) {
-            // Claimed work still owns its inputs until it drains.
+            // Workers stop at their next frame. Wait for them before releasing their inputs.
+            current.discarded = true
             val claimed = current.next.getAndSet(current.batch.size)
             val skipped = current.batch.size - claimed
             if (skipped > 0) current.unfinished.addAndGet(-skipped)
@@ -87,7 +89,7 @@ internal class RolloutCrew(workers: Int) {
             val index = current.next.getAndIncrement()
             if (index >= batch.size) return
             try {
-                current.rollouts?.execute(batch[index])
+                if (!current.discarded) current.rollouts?.execute(batch[index], current)
             } finally {
                 current.unfinished.decrementAndGet()
             }
