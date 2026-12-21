@@ -25,6 +25,7 @@ which are not part of this pathfinder-only build. They have been removed.
 - Allow six-tick grounded starts and refill movement as the runway shrinks. (#3)
 - Log first input, displacement, batch and certification times, frame reuse and JVM collection time. (#2)
 - Retry early movement candidates when the search passes the publication cap. (#1)
+- Skip unreachable launch windows and losing jump candidates before simulating their arcs.
 - Keep up to 256 recent chunks in memory per terrain cache.
 
 ### Fixes

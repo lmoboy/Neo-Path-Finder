@@ -32,9 +32,7 @@ data class LaunchSolution(
 	fun fallDistance(rise: Double): Double = (arc.apex - rise).coerceAtLeast(0.0)
 
 	val margin: Double
-		get() =
-			landingSlack + LATERAL_MARGIN_WEIGHT * lateralSlack +
-					SPEED_RESERVE_WEIGHT * (if (jumps) speedReserve else -speedReserve)
+		get() = marginFor(landingSlack, lateralSlack, speedReserve, jumps)
 
 	override fun equals(other: Any?): Boolean = this === other ||
 			(other is LaunchSolution && mode == other.mode &&
@@ -71,6 +69,10 @@ data class LaunchSolution(
 		val BEST_FIRST: Comparator<LaunchSolution> =
 			compareByDescending<LaunchSolution> { it.margin }.thenBy { it.sprint }
 
+		internal fun marginFor(landingSlack: Double, lateralSlack: Double, speedReserve: Double, jumps: Boolean): Double =
+			landingSlack + LATERAL_MARGIN_WEIGHT * lateralSlack +
+					SPEED_RESERVE_WEIGHT * (if (jumps) speedReserve else -speedReserve)
+
 		private const val LATERAL_MARGIN_WEIGHT = 0.25
 		private const val SPEED_RESERVE_WEIGHT = 0.1
 	}
@@ -96,6 +98,8 @@ object LaunchSolver {
 		maxTicks: Int = BallisticProfile.MAX_ARC_TICKS,
 		everyLaunch: Boolean = false,
 	): List<LaunchSolution> {
+		// Rising arcs cannot land above the ceiling used by the ballistic solver.
+		if (rise > 0.0 && rise > headroom) return emptyList()
 		val dx = (to.x - from.x).toDouble()
 		val dz = (to.z - from.z).toDouble()
 		val length = hypot(dx, dz)
@@ -132,40 +136,49 @@ object LaunchSolver {
 	) {
 		fun solve(catch: Boolean): LaunchSolution? {
 			var best: LaunchSolution? = null
-			forEachCandidate(catch) { candidate ->
+			forEachCandidate(catch, incumbent = { best }) { candidate ->
 				val current = best
 				if (current == null || candidate.outranks(current, exitSpeedWindow)) best = candidate
 			}
 			return best?.let { released(it) }
 		}
 
-		fun every(catch: Boolean): List<LaunchSolution> = buildList { forEachCandidate(catch) { add(released(it)) } }
+		fun every(catch: Boolean): List<LaunchSolution> = buildList { forEachCandidate(catch, incumbent = { null }) { add(released(it)) } }
 
-		private inline fun forEachCandidate(catch: Boolean, visit: (LaunchSolution) -> Unit) {
+		private inline fun forEachCandidate(catch: Boolean, incumbent: () -> LaunchSolution?, visit: (LaunchSolution) -> Unit) {
 			val policies = if (mode.drops || exitSpeedWindow != null) listOf(true, false) else listOf(true)
 			for (holdForward in policies) {
 				val line = speedLine(mode, rise, holdForward, Int.MAX_VALUE, headroom, maxTicks) ?: continue
-				for (offset in launchOffsets(mode)) {
+				val offsets = launchOffsets(mode)
+				// Offsets are ascending and the speed line has positive slope.
+				if (line.speedFor(nearEdge, offsets.last()) > maxEntrySpeed ||
+					line.speedFor(window.endInclusive, offsets.first()) < 0.0) continue
+				for (offset in offsets) {
 					if (!launchable(offset)) continue
-					candidate(line, holdForward, Int.MAX_VALUE, offset, catch)?.let(visit)
+					candidate(line, holdForward, Int.MAX_VALUE, offset, catch, incumbent())?.let(visit)
 				}
 			}
 		}
 
-		private fun candidate(line: SpeedLine, holdForward: Boolean, holdTicks: Int, offset: Double, catch: Boolean): LaunchSolution? {
+		private fun candidate(line: SpeedLine, holdForward: Boolean, holdTicks: Int, offset: Double, catch: Boolean, incumbent: LaunchSolution? = null): LaunchSolution? {
 			val low = max(line.speedFor(nearEdge, offset), 0.0)
 			val high = min(line.speedFor(window.endInclusive, offset), maxEntrySpeed)
 			if (high < low) return null
 			val speed = if (catch) high else preferredSpeed(preferredEntrySpeed, low, high, line.slope)
-			val arc = ballistics.fly(mode, speed, rise, holdForward, holdTicks = holdTicks, headroom = headroom, maxTicks = maxTicks) ?: return null
 			val slack = min(speed - low, high - speed)
+			val landingSlack = slack * line.slope
+			val reserve = if (maxEntrySpeed > 0.0) (maxEntrySpeed - speed) / maxEntrySpeed else 0.0
+			// A lower margin can win only by meeting an exit window the incumbent missed.
+			if (incumbent != null && (exitSpeedWindow == null || incumbent.arc.exitSpeed in exitSpeedWindow) &&
+				LaunchSolution.marginFor(landingSlack, lateral, reserve, mode.jumps) <= incumbent.margin) return null
+			val arc = ballistics.fly(mode, speed, rise, holdForward, holdTicks = holdTicks, headroom = headroom, maxTicks = maxTicks) ?: return null
 			return LaunchSolution(
 				mode = mode,
 				launchOffset = offset,
 				speed = speed,
 				speedSlack = slack,
-				landingSlack = slack * line.slope,
-				speedReserve = if (maxEntrySpeed > 0.0) (maxEntrySpeed - speed) / maxEntrySpeed else 0.0,
+				landingSlack = landingSlack,
+				speedReserve = reserve,
 				lateralSlack = lateral,
 				holdForward = holdForward,
 				arc = arc,
