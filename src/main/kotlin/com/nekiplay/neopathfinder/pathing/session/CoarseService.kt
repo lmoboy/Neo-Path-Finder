@@ -6,6 +6,7 @@ import com.nekiplay.neopathfinder.pathing.core.PathingChunk
 import com.nekiplay.neopathfinder.pathing.coarse.approachRoute
 import com.nekiplay.neopathfinder.pathing.coarse.initialRoute
 import com.nekiplay.neopathfinder.pathing.coarse.restoreGuidance
+import com.nekiplay.neopathfinder.pathing.coarse.ChunkCorridor
 import com.nekiplay.neopathfinder.pathing.coarse.ChunkRoutes
 import com.nekiplay.neopathfinder.pathing.coarse.straightWalk
 import com.nekiplay.neopathfinder.pathing.coarse.walkLabels
@@ -367,6 +368,25 @@ internal class CoarseService(
 		}
 	}
 
+	private fun searchChunks(leg: Int, planner: CoarsePlanner, start: Stance, goal: Stance): CoarseRoutePlan? {
+		val deadline = System.nanoTime() + 25_000_000L
+		val search = ChunkRoutes(planner)
+		val stop = { closed || System.nanoTime() >= deadline }
+		val known = if (leg == 0 && startupOptions != null) null else world?.navigation?.find(start, goal)
+		if (known != null) search.restore(known, revision, stop)?.let { return it }
+		// Workers scan the direct corridor while the coarse thread evaluates
+		// chunk crossings. Only use completed bands from this live world.
+		val source = world
+		val corridor = if (source != null && planner.view === source.snapshot && source.revision == revision)
+			ChunkCorridor.start(source, start, goal) { closed || this.goal(leg) != goal }
+		else null
+		try {
+			return search.find(start, revision, stop) ?: corridor?.route(start, goal, planner.moves, revision)
+		} finally {
+			corridor?.close()
+		}
+	}
+
 	private fun settleRoute(leg: Int, timings: PhaseTimings) {
 		val state = legs[leg]
 		val planner = state.planner
@@ -377,19 +397,13 @@ internal class CoarseService(
 			val goal = planner.goalStance
 			val direct = timings.measure("corridor") {
 				planner.straightWalk(start, revision, ::closed)
-					?: run {
-						val deadline = System.nanoTime() + 25_000_000L
-						val search = ChunkRoutes(planner)
-						val stop = { closed || System.nanoTime() >= deadline }
-						val known = if (leg == 0 && startupOptions != null) null else world?.navigation?.find(start, goal)
-						known?.let { search.restore(it, revision, stop) } ?: search.find(start, revision, stop)
-					}
+					?: searchChunks(leg, planner, start, goal)
 			}
 			val guidance = if (elevated(start, goal)) direct else direct ?: timings.measure("forward") {
 				val started = System.nanoTime()
 				planner.initialRoute(start, revision) { closed || System.nanoTime() - started >= FORWARD_BUDGET_NANOS }
 			}
-			if (guidance != null && !closed) {
+			if (guidance != null && !closed && goal == this.goal(leg)) {
 				publish(leg, start, guidance, timings, guidance.walkLabels())
 				world?.navigation?.remember(guidance.nodes)
 			}

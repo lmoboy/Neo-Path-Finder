@@ -109,6 +109,20 @@ prove unreachable after movement starts.
 
 Short trips, waypoint routes, rehearsals and unsuitable starts use normal planning.
 
+## Chunk navigation workers
+
+Set the JVM argument `-Dneopathfinder.chunkWorkers=4` to choose 0–8 workers.
+The default is one worker per four available processors, capped at four.
+Zero disables parallel chunk work. Simulation uses a separate pool.
+
+For long cached routes, workers recheck movement edges by chunk. For new
+routes spanning 64–512 horizontal blocks, workers can scan terrain near
+the direct line while normal chunk routing runs. Only completed bands
+are joined. Every proposed transition must pass the movement checks.
+A missing or stale band leaves the normal forward search and graph repair
+available. The chunk corridor log reports peak concurrent scans, completed
+tasks and whether the planner used their proposal.
+
 ## Terrain cache
 
 Every client chunk load queues a snapshot, even with no path active. A background

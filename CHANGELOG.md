@@ -6,6 +6,7 @@ which are not part of this pathfinder-only build. They have been removed.
 ## Unreleased
 
 ### Performance
+- Scan route chunks concurrently and verify connected surface, climb and water paths.
 - Validate long saved routes by chunk on a bounded worker pool.
 - Defer off-corridor reachability checks during graph repair and retain all detours.
 - Widen forward route searches from 8 to 32 blocks before allowing unrestricted detours.
