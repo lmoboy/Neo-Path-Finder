@@ -22,6 +22,11 @@ internal object NavigationWorkers {
 		}).apply { allowCoreThreadTimeOut(true) }
 	}
 
+	// Background cache preparation must never fill the queue ahead of a route.
+	fun idle(work: () -> Unit) {
+		if (count > 0 && pool.queue.isEmpty() && pool.activeCount < count) submit(work)
+	}
+
 	fun <T> submit(work: () -> T): Future<T>? {
 		if (count == 0) return null
 		return try {

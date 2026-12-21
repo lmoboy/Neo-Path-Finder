@@ -1,6 +1,9 @@
 package com.nekiplay.neopathfinder.pathing.world.store
 
 import com.lambda.util.FolderRegistry
+import com.nekiplay.neopathfinder.pathing.coarse.NavigationWorkers
+import com.nekiplay.neopathfinder.pathing.world.snapshot.ImmutableSnapshotSection
+import com.nekiplay.neopathfinder.pathing.world.SECTION_CELL_COUNT
 import com.nekiplay.neopathfinder.pathing.core.PathingChunk
 import com.nekiplay.neopathfinder.pathing.world.snapshot.BlockPhysicsTable
 import com.nekiplay.neopathfinder.pathing.world.snapshot.HazardRules
@@ -48,7 +51,32 @@ internal class TerrainDiskCache(
 	private val slots: Semaphore = WRITE_SLOTS,
 	private val maxBytes: Long = MAX_SCOPE_BYTES,
 ) : AutoCloseable {
-	data class DiskChunk(val states: Array<PalettedContainer<BlockState>?>, val flags: Int)
+	data class DiskChunk(val states: Array<PalettedContainer<BlockState>?>, val flags: Int) {
+		// Prepared data belongs to this exact immutable snapshot, never to a coordinate.
+		@Volatile private var prepared: Array<ImmutableSnapshotSection?>? = null
+
+		fun section(index: Int, table: BlockPhysicsTable): ImmutableSnapshotSection? =
+			if (table === FLAG_TABLE) prepared?.getOrNull(index) else null
+
+		fun prepare(obsolete: () -> Boolean) {
+			val result = arrayOfNulls<ImmutableSnapshotSection>(states.size)
+			var remaining = 4
+			for (i in states.indices.reversed()) {
+				if (obsolete()) return
+				val data = states[i]?.data ?: continue
+				val palette = data.palette()
+				if (palette.size !in 2..256) continue
+				// Water, doors and position-dependent shapes need a fresh neighbourhood.
+				val physics = (0 until palette.size).mapNotNull { FLAG_TABLE.entry(palette.valueFor(it)).physics }
+				if (physics.size != palette.size) continue
+				val ids = IntArray(SECTION_CELL_COUNT)
+				data.storage().unpack(ids)
+				result[i] = ImmutableSnapshotSection.indexed(physics.toTypedArray(), ids)
+				if (--remaining == 0) break
+			}
+			if (remaining < 4 && !obsolete()) prepared = result
+		}
+	}
 
 	val navigation = NavigationCache(directory.resolve("navigation.bin"))
 
@@ -101,12 +129,20 @@ internal class TerrainDiskCache(
 			val encoded = encode(chunkX, chunkZ, copy)
 			val region = region(chunkX shr REGION_SHIFT, chunkZ shr REGION_SHIFT, create = true) ?: return@enqueue
 			if (!region.write(chunkX, chunkZ, encoded.payload, encoded.flags)) return@enqueue
+			val snapshot = DiskChunk(copy, encoded.flags)
 			pending.computeIfPresent(key) { _, latest ->
 				if (latest === ticket) {
-					recent[key] = DiskChunk(copy, encoded.flags)
+					recent[key] = snapshot
 					available.add(key)
 				}
 				latest
+			}
+			if (!closed && recent[key] === snapshot) NavigationWorkers.idle {
+				try {
+					snapshot.prepare { closed || key !in available || pending[key]?.let { it !== ticket } == true }
+				} catch (failure: RuntimeException) {
+					LOG.debug("Skipping optional terrain preparation at {}, {}", chunkX, chunkZ, failure)
+				}
 			}
 			aggregateFlags = aggregateFlags or encoded.flags
 			prune()

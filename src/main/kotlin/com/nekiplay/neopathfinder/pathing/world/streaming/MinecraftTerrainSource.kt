@@ -188,6 +188,7 @@ internal class MinecraftTerrainSource(
 		val copied = ensureSnapshots(wanted) ?: return null
 		val own = copied[PathingChunk.key(chunkX, chunkZ)] ?: return null
 		val sectionY = SectionPos.y(sectionKey)
+		own.saved?.section(sectionY - bottomSection, table)?.let { return it }
 		val container = own.container(sectionY) ?: return VOID
 		return SectionDerivation.derive(container, table, chunkX shl 4, sectionY shl 4, chunkZ shl 4, SnapshotWorld(copied))
 	}
@@ -356,7 +357,8 @@ internal class MinecraftTerrainSource(
 		return !world.getBlockState(below).getCollisionShape(world, below).isEmpty
 	}
 
-	private inner class ChunkSnapshot(val states: Array<PalettedContainer<BlockState>?>, val fromDisk: Boolean = false) {
+	private inner class ChunkSnapshot(val states: Array<PalettedContainer<BlockState>?>, val saved: TerrainDiskCache.DiskChunk? = null) {
+		val fromDisk get() = saved != null
 		val sectionsCopied: Int = states.count { it != null }
 
 		fun container(sectionY: Int): PalettedContainer<BlockState>? {
@@ -440,7 +442,7 @@ internal class MinecraftTerrainSource(
 				val cacheStore = disk ?: continue
 				if (!cacheStore.hasChunk(x, z)) continue
 				val cached = cacheStore.loadChunk(x, z) ?: continue
-				installSnapshots(listOf(key to ChunkSnapshot(cached.states, fromDisk = true)), overwrite = false)
+				installSnapshots(listOf(key to ChunkSnapshot(cached.states, cached)), overwrite = false)
 			}
 			if (liveMissing.isNotEmpty()) {
 				if (isOnClientThread()) {

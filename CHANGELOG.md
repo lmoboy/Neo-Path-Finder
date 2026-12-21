@@ -6,6 +6,7 @@ which are not part of this pathfinder-only build. They have been removed.
 ## Unreleased
 
 ### Performance
+- Prepare static collision sections from passive chunk captures when workers are idle.
 - Scan route chunks concurrently and verify connected surface, climb and water paths.
 - Validate long saved routes by chunk on a bounded worker pool.
 - Defer off-corridor reachability checks during graph repair and retain all detours.
