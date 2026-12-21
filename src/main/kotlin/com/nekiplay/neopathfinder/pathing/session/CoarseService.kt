@@ -233,9 +233,13 @@ internal class CoarseService(
 		val library = CoarsePlanningState.libraryFor(options)
 		// Give a bounded recheck its own budget. A client stall while acquiring
 		// snapshots must not consume the entire fallback search allowance.
+		val terrainVersion = source.snapshot.journal?.version
+		val obstacles = source.obstacleCells
 		val restored = known?.let { nodes ->
-			restoreGuidance(source.snapshot, library, nodes, goal, source.revision) {
-				closed || System.nanoTime() - began >= RESTORE_BUDGET_NANOS
+			val version = source.revision
+			restoreGuidance(source.snapshot, library, nodes, goal, version, parallel = true) {
+				closed || System.nanoTime() - began >= RESTORE_BUDGET_NANOS ||
+					source.snapshot.journal?.version != terrainVersion || source.obstacleCells !== obstacles
 			}
 		}
 		val route = restored ?: if (elevated(start, goal)) {
@@ -244,6 +248,7 @@ internal class CoarseService(
 				closed || System.nanoTime() - searchStart >= APPROACH_BUDGET_NANOS
 			} ?: return
 		} else return
+		if (restored != null && (source.snapshot.journal?.version != terrainVersion || source.obstacleCells !== obstacles)) return
 		if (!closed && goal == goal(0) && source.revision == route.snapshotRevision) {
 			offer(0, Frame(++sequence, start, goal, route, route.walkLabels(), 0, System.nanoTime(), provisional = true))
 			if (restored == null) source.navigation?.remember(route.nodes)

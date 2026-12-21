@@ -5,7 +5,12 @@ import com.nekiplay.neopathfinder.pathing.actions.MotionTemplate
 import com.nekiplay.neopathfinder.pathing.core.MovementId
 import com.nekiplay.neopathfinder.pathing.core.Stance
 import com.nekiplay.neopathfinder.pathing.world.CoarseVoxelView
+import com.nekiplay.neopathfinder.pathing.core.PathingChunk
 import java.util.PriorityQueue
+import java.util.concurrent.ExecutionException
+import java.util.concurrent.Future
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.locks.LockSupport
 import kotlin.math.abs
 
 /**
@@ -54,7 +59,7 @@ internal class ChunkRoutes(private val planner: CoarsePlanner) {
 	}
 
 	fun restore(nodes: List<Stance>, revision: Long, cancelled: () -> Boolean): CoarseRoutePlan? =
-		restoreGuidance(planner.view, planner.moves, nodes, goal, revision, cancelled)
+		restoreGuidance(planner.view, planner.moves, nodes, goal, revision, cancelled = cancelled)
 
 	fun find(start: Stance, revision: Long, cancelled: () -> Boolean, weight: Double = 1.5): CoarseRoutePlan? {
 		if (maxOf(abs(start.x - goal.x), abs(start.z - goal.z)) !in 24..1024) return null
@@ -93,21 +98,64 @@ internal class ChunkRoutes(private val planner: CoarsePlanner) {
 /** Recheck each learned transition with the current terrain and allowed moves. */
 internal fun restoreGuidance(
 	view: CoarseVoxelView, moves: SimpleMoveLibrary, nodes: List<Stance>, goal: Stance,
-	revision: Long, cancelled: () -> Boolean,
+	revision: Long, parallel: Boolean = false, cancelled: () -> Boolean,
 ): CoarseRoutePlan? {
 	if (nodes.size !in 2..1025 || nodes.last() != goal || cancelled()) return null
-	val terrain = view.cursor()
 	val offsets = moves.templates.groupBy { Stance(it.dx, it.dy, it.dz) }
-	val edges = ArrayList<CoarseEdge>(nodes.size - 1)
-	for (i in 1 until nodes.size) {
-		val at = nodes[i - 1]
-		val to = nodes[i]
-		if (cancelled() || !view.isKnown(at.x, at.y, at.z) ||
-			!view.isKnown(to.x, to.y, to.z) || view.entityAt(to.x, to.y, to.z)) return null
-		val group = offsets[Stance(to.x - at.x, to.y - at.y, to.z - at.z)] ?: return null
-		edges += group.firstNotNullOfOrNull { step ->
-			step.directEdge(terrain, at)?.takeIf { it.to == to && it.standingStart && it.flips.isEmpty() }
-		} ?: return null
+	val edges = arrayOfNulls<CoarseEdge>(nodes.size - 1)
+	val stopped = AtomicBoolean()
+
+	fun validate(indices: Iterable<Int>): Boolean {
+		val terrain = view.cursor()
+		for (i in indices) {
+			if (stopped.get() || cancelled()) return false
+			val at = nodes[i - 1]
+			val to = nodes[i]
+			if (!view.isKnown(at.x, at.y, at.z) || !view.isKnown(to.x, to.y, to.z) ||
+				view.entityAt(to.x, to.y, to.z)) return false
+			val group = offsets[Stance(to.x - at.x, to.y - at.y, to.z - at.z)] ?: return false
+			edges[i - 1] = group.firstNotNullOfOrNull { step ->
+				step.directEdge(terrain, at)?.takeIf { it.to == to && it.standingStart && it.flips.isEmpty() }
+			} ?: return false
+		}
+		return true
 	}
-	return CoarseRoutePlan(revision, nodes, edges, edges.sumOf { it.lowerBoundTicks }, edges.flatMapTo(HashSet()) { it.readSet })
+
+	// Only live snapshot views supply independent, worker-safe cursors. Keep
+	// remembered overlays and short routes on the calling thread.
+	val indices = 1 until nodes.size
+	if (parallel && nodes.size >= 64 && NavigationWorkers.count > 0) {
+		val chunks = indices.groupBy {
+			val at = nodes[it - 1]
+			PathingChunk.key(at.x shr 4, at.z shr 4)
+		}
+		val tasks = ArrayList<Future<Boolean>>()
+		try {
+			for (group in chunks.values) {
+				if (cancelled() || stopped.get()) return null
+				val task = NavigationWorkers.submit {
+					validate(group).also { if (!it) stopped.set(true) }
+				}
+				if (task == null) {
+					if (!validate(group)) return null
+				} else tasks.add(task)
+			}
+			for (task in tasks) {
+				while (!task.isDone) {
+					if (stopped.get() || cancelled()) return null
+					LockSupport.parkNanos(100_000L)
+				}
+				if (!task.get()) return null
+			}
+		} catch (failure: ExecutionException) {
+			com.lambda.Lambda.LOG.warn("Could not validate cached chunk transitions", failure.cause)
+			return null
+		} finally {
+			stopped.set(true)
+			NavigationWorkers.cancel(tasks)
+		}
+	} else if (!validate(indices)) return null
+	if (cancelled()) return null
+	val ordered = edges.requireNoNulls().asList()
+	return CoarseRoutePlan(revision, nodes, ordered, ordered.sumOf { it.lowerBoundTicks }, ordered.flatMapTo(HashSet()) { it.readSet })
 }
