@@ -236,7 +236,9 @@ internal class CoarseService(
 		val start = starts.first()
 		val goal = goal(0)
 		val began = System.nanoTime()
-		val known = source.navigation?.find(start, goal)
+		val known = source.navigation?.find(start, goal, approach = true) {
+			closed || System.nanoTime() - began >= RESTORE_BUDGET_NANOS
+		}
 		if (known == null && !elevated(start, goal)) return
 		val library = CoarsePlanningState.libraryFor(options)
 		// Give a bounded recheck its own budget. A client stall while acquiring
@@ -379,7 +381,7 @@ internal class CoarseService(
 		val deadline = System.nanoTime() + 25_000_000L
 		val search = ChunkRoutes(planner)
 		val stop = { closed || System.nanoTime() >= deadline }
-		val known = if (leg == 0 && startupOptions != null) null else world?.navigation?.find(start, goal)
+		val known = if (leg == 0 && startupOptions != null) null else world?.navigation?.find(start, goal, approach = true, cancelled = stop)
 		if (known != null) search.restore(known, revision, stop)?.let { return it }
 		// Workers scan the direct corridor while the coarse thread evaluates
 		// chunk crossings. Only use completed bands from this live world.
