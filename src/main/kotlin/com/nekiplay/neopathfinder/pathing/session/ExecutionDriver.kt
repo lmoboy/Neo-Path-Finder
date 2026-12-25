@@ -101,7 +101,7 @@ internal class ExecutionDriver(private val walk: PathingSession) {
 		val observed = observe(path.plan, frame + 1)
 		replay.recordObserved(frame, observed)
 		with(walk.admission) {
-			executionEnvironmentDeviation(path, nextFrame = frame, untilFrame = repairUntil(replay))
+			executionEnvironmentDeviation(path, nextFrame = frame, untilFrame = repairUntil(replay), afterInput = true)
 		}?.let { deviation ->
 			handleDeviation(replay, frame, deviation, observed, afterInput = true)
 			return false

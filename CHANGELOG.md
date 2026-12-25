@@ -37,6 +37,7 @@ which are not part of this pathfinder-only build. They have been removed.
 - Keep up to 256 recent chunks in memory per terrain cache.
 
 ### Fixes
+- Keep moving through drops when a server step height change leaves the next frame unchanged.
 - Settings changed through the API, commands, or Lua now apply to a path that is already
   being planned or followed. Rotation mode (Sync/Lock) updates the active rotation request
   on the next tick, and other configuration changes replan the active session instead of

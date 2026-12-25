@@ -5,7 +5,12 @@ import com.lambda.context.SafeContext
 import com.nekiplay.neopathfinder.pathing.execution.ExecutionDeviation
 import com.nekiplay.neopathfinder.pathing.execution.ImprovementArbiter
 import com.nekiplay.neopathfinder.pathing.execution.TrajectoryExecutionCursor
+import com.nekiplay.neopathfinder.pathing.physics.MovementSimulator
+import com.nekiplay.neopathfinder.pathing.physics.PlayerPhysicsProfile
+import com.nekiplay.neopathfinder.pathing.physics.SimulationEnvironment
+import com.nekiplay.neopathfinder.pathing.physics.SimulationEnvironmentException
 import com.nekiplay.neopathfinder.pathing.search.PublishedPath
+import com.nekiplay.neopathfinder.pathing.search.TrajectoryPlan
 import com.nekiplay.neopathfinder.pathing.search.replaysUnchanged
 import com.nekiplay.neopathfinder.pathing.session.AlignmentController.Companion.FIRST_FRAME_LOOK_EPSILON
 import com.nekiplay.neopathfinder.pathing.session.AlignmentController.Companion.START_DRIFT_TOLERANCE
@@ -164,12 +169,14 @@ internal class TapeAdmission(private val walk: PathingSession) {
 		path: PublishedPath,
 		nextFrame: Int,
 		untilFrame: Int = path.plan.tape.frameCount,
+		afterInput: Boolean = false,
 	): ExecutionDeviation? {
 		val liveProfile = with(walk) { liveProfile() }
-		if (!liveProfile.isCompatibleWith(path.plan.physicsProfile)) {
+		val world = walk.journey?.world
+		if (!path.plan.acceptsProfile(liveProfile, world?.terrainSnapshot, nextFrame, afterInput)) {
 			return ExecutionDeviation.PhysicsProfile(path.plan.physicsProfile, liveProfile)
 		}
-		val world = walk.journey?.world ?: return null
+		if (world == null) return null
 		val replay = walk.replay?.takeIf { it.path === path }
 		val since = maxOf(path.plan.snapshotRevision, replay?.verifiedRevision ?: Long.MIN_VALUE)
 		val revision = world.revision
@@ -186,4 +193,26 @@ internal class TapeAdmission(private val walk: PathingSession) {
 		return ExecutionDeviation.WorldChanged(path.plan.snapshotRevision, mutation)
 	}
 
+}
+
+internal fun TrajectoryPlan.acceptsProfile(
+	live: PlayerPhysicsProfile,
+	terrain: SimulationEnvironment?,
+	frame: Int,
+	afterInput: Boolean,
+): Boolean {
+	if (physicsProfile.isCompatibleWith(live)) return true
+	// Some servers lower step height during a drop and restore it on landing.
+	if (!physicsProfile.copy(stepHeight = live.stepHeight).isCompatibleWith(live)) return false
+	// The cursor checks the observed result of an input that already ran.
+	if (afterInput || frame == tape.frameCount) return true
+	if (terrain == null || tape[frame].use != null) return false
+
+	// Check only the upcoming input. A later climb or sneak near a ledge can still depend on step height.
+	val start = if (frame == 0) initialState else frames[frame - 1].state
+	return try {
+		MovementSimulator(live, terrain, start).tickMovement(tape[frame]) == frames[frame].state
+	} catch (_: SimulationEnvironmentException) {
+		false
+	}
 }
