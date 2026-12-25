@@ -256,8 +256,8 @@ internal class ExecutionDriver(private val walk: PathingSession) {
 		}
 		with(walk) {
 			when (deviation) {
-				is ExecutionDeviation.WorldChanged,
-				is ExecutionDeviation.PhysicsProfile -> recover(report, reuseCoarseState = true)
+				is ExecutionDeviation.WorldChanged -> recover(report, reuseCoarseState = true)
+				is ExecutionDeviation.PhysicsProfile -> recover(report, reuseCoarseState = true, resumeRoute = true)
 
 				else -> recoverOrFail(report)
 			}

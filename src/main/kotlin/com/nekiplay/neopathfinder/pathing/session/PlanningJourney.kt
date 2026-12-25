@@ -141,12 +141,13 @@ internal class PlanningJourney private constructor(
 	}
 }
 
-// Graph edges depend on move options. Actual speed is applied when simulating
-// the new input sequence, so a speed change must still invalidate the tape.
+// The graph uses the movement library. Speed and step height are applied
+// when simulating a fresh input sequence, never when reusing a tape.
 internal fun PlanningPreparation.compatibleGraph(next: PlanningPreparation): Boolean =
 	moveOptions == next.moveOptions && searchDistance == next.searchDistance &&
 	alternatives == next.alternatives && routeOnly == next.routeOnly && useBaritoneCache == next.useBaritoneCache &&
-		profile.copy(movementSpeed = next.profile.movementSpeed).isCompatibleWith(next.profile)
+		profile.copy(movementSpeed = next.profile.movementSpeed, stepHeight = next.profile.stepHeight)
+			.isCompatibleWith(next.profile)
 
 internal fun compatiblePlan(old: PlanningPreparation, new: PlanningPreparation): Boolean =
 	old.finalGoal == new.finalGoal &&
