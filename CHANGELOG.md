@@ -5,6 +5,9 @@ which are not part of this pathfinder-only build. They have been removed.
 
 ## Unreleased
 
+### Build
+- Bump the mod version to 1.1.2 for the descent fix.
+
 ### Performance
 - Prepare static collision sections from passive chunk captures when workers are idle.
 - Scan route chunks concurrently and verify connected surface, climb and water paths.
