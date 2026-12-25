@@ -138,13 +138,27 @@ class TrajectoryExecutionCursor(
 		// a jump, and pathing observes the client one tick later, so the exact
 		// counter legitimately differs by a tick. Position/velocity above already
 		// catch a jump that failed to happen.
-		if (expected.velocityAffectingPos != actual.velocityAffectingPos) {
+		if (expected.velocityAffectingPos != actual.velocityAffectingPos && !airborneBoundary(expected, actual)) {
 			return ExecutionDeviation.BlockPosition("velocityAffectingPos", expected.velocityAffectingPos, actual.velocityAffectingPos)
 		}
 		if (expected.supportingBlockPos != actual.supportingBlockPos) {
 			return ExecutionDeviation.SupportingBlock(expected.supportingBlockPos, actual.supportingBlockPos)
 		}
 		return null
+	}
+
+	// Air acceleration ignores ground friction. The next move recomputes this
+	// cell before applying block speed. Only allow rounding across a column edge.
+	private fun airborneBoundary(expected: MovementSimulationState, actual: MovementSimulationState): Boolean {
+		if (expected.onGround || actual.onGround || expected.touchingWater || actual.touchingWater ||
+			expected.supportingBlockPos != null || actual.supportingBlockPos != null ||
+			expected.velocityAffectingPos.y != actual.velocityAffectingPos.y ||
+			expected.position.distanceToSqr(actual.position) > POSITION_TOLERANCE * POSITION_TOLERANCE
+		) return false
+		fun matches(state: MovementSimulationState) = state.velocityAffectingPos == BlockPos.containing(
+			state.position.x, state.position.y - Vanilla.VELOCITY_AFFECTING_POS_OFFSET, state.position.z,
+		)
+		return matches(expected) && matches(actual)
 	}
 
 	private fun keepsSprintKey(input: MovementSimulationInput, state: MovementSimulationState): Boolean =

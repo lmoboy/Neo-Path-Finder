@@ -41,6 +41,7 @@ which are not part of this pathfinder-only build. They have been removed.
 - Keep up to 256 recent chunks in memory per terrain cache.
 
 ### Fixes
+- Avoid replanning for airborne rounding across a block boundary.
 - Resume from an adjacent walkable block after a server correction while route repair continues.
 - Keep moving through drops when a server step height change leaves the next frame unchanged.
 - Settings changed through the API, commands, or Lua now apply to a path that is already

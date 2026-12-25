@@ -30,12 +30,33 @@ class StepHeightReplayTest {
 		},
 	)
 
-	private fun walk(world: SnapshotSimulationEnvironment): TrajectoryPlan {
-		val start = MovementSimulationState.synthetic(raised, Vec3(0.5, 0.0, 0.5), Rotation.ZERO, Vec3(0.0, -0.0784, 0.0))
+	private fun walk(world: SnapshotSimulationEnvironment, x: Double = 0.5): TrajectoryPlan {
+		val start = MovementSimulationState.synthetic(raised, Vec3(x, 0.0, 0.5), Rotation.ZERO, Vec3(0.0, -0.0784, 0.0))
 		val tape = InputTape(List(100) { MovementSimulationInput(forward = if (it < 70) 1.0 else 0.0) })
 		val result = TrajectoryRolloutEngine.rollout(start, raised, world, tape, tape.frameCount)
 		assertTrue(result.completed)
 		return TrajectoryPlan(0L, raised, start, List(tape.frameCount) { emptySet() }, tape, result.frames, emptyList())
+	}
+
+	@Test
+	fun onlyAirborneRoundingCanCrossAColumnBoundary() {
+		val plan = walk(terrain { -(it / 3) }, x = -0.0003)
+		fun observe(index: Int, dx: Double): ExecutionObservationResult {
+			val cursor = TrajectoryExecutionCursor(plan, index)
+			val before = if (index == 0) plan.initialState else plan.frames[index - 1].state
+			assertTrue(cursor.nextInput(before) is ExecutionInputResult.Apply)
+			val state = plan.frames[index].state
+			return cursor.observeAfterTick(state.copy(
+				position = state.position.add(dx, 0.0, 0.0),
+				boundingBox = state.boundingBox.move(dx, 0.0, 0.0),
+				velocityAffectingPos = state.velocityAffectingPos.east(),
+			))
+		}
+		val fall = plan.frames.first { !it.state.onGround && it.state.supportingBlockPos == null }.index
+		assertEquals(ExecutionObservationResult.Accepted, observe(fall, 0.0004))
+		assertTrue(observe(fall, 0.0) is ExecutionObservationResult.Rejected)
+		assertTrue(observe(fall, 0.001) is ExecutionObservationResult.Rejected)
+		assertTrue(observe(0, 0.0004) is ExecutionObservationResult.Rejected)
 	}
 
 	@Test
