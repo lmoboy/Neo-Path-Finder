@@ -115,6 +115,7 @@ class CachedMapStartupTest {
 					val nodes = requireNotNull(index.find(from, to, approach = true))
 					val restored = requireNotNull(restoreGuidance(world.snapshot, moves, nodes, to, world.revision, parallel = true) { false })
 					check(restored.nodes.first() == from && restored.goal == to)
+					if (from == start && to == goal) check(restored.lowerBoundTicks <= guide.lowerBoundTicks + 1e-6)
 					check(restored.edges.all { it.standingStart && it.flips.isEmpty() })
 					println("BENCH restored $from -> $to nodes=${nodes.size} elapsedMs=${(System.nanoTime() - began) / 1e6}")
 				}

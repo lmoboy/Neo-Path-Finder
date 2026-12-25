@@ -114,14 +114,18 @@ internal fun restoreGuidance(
 			if (!view.isKnown(at.x, at.y, at.z) || !view.isKnown(to.x, to.y, to.z) ||
 				view.entityAt(to.x, to.y, to.z)) return false
 			val group = offsets[Stance(to.x - at.x, to.y - at.y, to.z - at.z)] ?: return false
-			fun usable(edge: CoarseEdge) = edge.to == to && edge.standingStart && edge.flips.isEmpty()
-			// A learned drop may need an offset launch. Use the same probe as
-			// forward search when the straight launch cannot reproduce the edge.
-			edges[i - 1] = group.firstNotNullOfOrNull { it.directEdge(terrain, at)?.takeIf(::usable) }
-				?: group.firstNotNullOfOrNull { step ->
-					if (step.movement != MovementId.DROP && step.movement != MovementId.JUMP) null
-					else step.edge(terrain, at)?.takeIf(::usable)
-				} ?: return false
+			var best: CoarseEdge? = null
+			for (step in group) {
+				val limit = best?.lowerBoundTicks ?: Double.POSITIVE_INFINITY
+				if (step.minimumTicks >= limit) continue
+				// Drops and jumps may need an offset launch to reproduce the learned edge.
+				val edge = when (step.movement) {
+					MovementId.DROP, MovementId.JUMP -> step.edge(terrain, at)
+					else -> step.directEdge(terrain, at)
+				} ?: continue
+				if (edge.to == to && edge.standingStart && edge.flips.isEmpty() && edge.lowerBoundTicks < limit) best = edge
+			}
+			edges[i - 1] = best ?: return false
 		}
 		return true
 	}

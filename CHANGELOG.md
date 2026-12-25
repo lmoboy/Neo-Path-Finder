@@ -10,6 +10,7 @@ which are not part of this pathfinder-only build. They have been removed.
 - Bump the mod version to 1.1.2 for the descent fix.
 
 ### Performance
+- Select the lowest cost verified move for each saved crossing.
 - Preserve saved crossings on other floors after local block edits.
 - Save directed chunk crossings and recheck routes between nearby starts and goals.
 - Prepare static collision sections from passive chunk captures when workers are idle.
