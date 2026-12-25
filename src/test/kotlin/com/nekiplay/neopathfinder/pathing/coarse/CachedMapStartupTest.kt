@@ -15,6 +15,7 @@ import com.nekiplay.neopathfinder.pathing.world.snapshot.SectionDerivation
 import com.nekiplay.neopathfinder.pathing.world.snapshot.SimulationSnapshotBounds
 import com.nekiplay.neopathfinder.pathing.world.snapshot.SnapshotBlockPhysics
 import com.nekiplay.neopathfinder.pathing.world.store.TerrainDiskCache
+import com.nekiplay.neopathfinder.pathing.world.store.NavigationCache
 import com.nekiplay.neopathfinder.pathing.world.streaming.PathingWorld
 import com.nekiplay.neopathfinder.pathing.world.streaming.TerrainSource
 import net.minecraft.SharedConstants
@@ -81,6 +82,43 @@ class CachedMapStartupTest {
 						check(published && elapsed() <= 8400) { "Certification exceeded the startup budget at speed $speed" }
 					}
 				}
+				world.close()
+			}
+		}
+	}
+
+	@Test
+	fun cachedLobbyCrossingsSurviveReopenAndRefineNewEndpoints() {
+		val source = System.getenv("NEOPATH_BENCHMARK_CHUNKS")
+		assumeTrue("Set NEOPATH_BENCHMARK_CHUNKS to the lobby chunks directory", !source.isNullOrBlank())
+		SharedConstants.tryDetectVersion()
+		Bootstrap.bootStrap()
+		check(File(source).copyRecursively(folder.root.resolve("chunks")))
+		val options = SimpleMoveOptions(
+			jumpPenaltyTicks = 20.0, maxWalkOffDepth = SimpleMoveOptions.FULL_WALK_OFF_DEPTH,
+			maxDropSpan = SimpleMoveOptions.FULL_DROP_SPAN, maxJumpDrop = SimpleMoveOptions.FULL_JUMP_DROP,
+		)
+		val start = Stance(-49, 200, -122)
+		val goal = Stance(-98, 142, 111)
+		val bounds = SimulationSnapshotBounds(-256, 0, -320, 191, 255, 271)
+		TerrainDiskCache(folder.root.toPath(), 0, 16, 4903).use { cache ->
+			val world = PathingWorld(bounds, CachedSource(cache), options.hazards)
+			try {
+				val moves = CoarsePlanningState.libraryFor(options)
+				val planner = CoarsePlanner(world.snapshot, moves, start, goal)
+				val guide = requireNotNull(planner.initialRoute(start, world.revision) { false })
+				cache.navigation.remember(guide.nodes)
+				cache.flush()
+				val index = NavigationCache(folder.root.toPath().resolve("navigation.bin"))
+				for ((from, to) in listOf(start to goal, start.offset(0, 0, 1) to goal.offset(1, 0, 0))) {
+					val began = System.nanoTime()
+					val nodes = requireNotNull(index.find(from, to, approach = true))
+					val restored = requireNotNull(restoreGuidance(world.snapshot, moves, nodes, to, world.revision, parallel = true) { false })
+					check(restored.nodes.first() == from && restored.goal == to)
+					check(restored.edges.all { it.standingStart && it.flips.isEmpty() })
+					println("BENCH restored $from -> $to nodes=${nodes.size} elapsedMs=${(System.nanoTime() - began) / 1e6}")
+				}
+			} finally {
 				world.close()
 			}
 		}
