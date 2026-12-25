@@ -6,6 +6,7 @@ which are not part of this pathfinder-only build. They have been removed.
 ## Unreleased
 
 ### Build
+- Bump the mod version to 1.1.4 for route recovery and saved chunk crossings.
 - Bump the mod version to 1.1.3 for lagback recovery.
 - Bump the mod version to 1.1.2 for the descent fix.
 
