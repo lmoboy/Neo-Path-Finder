@@ -4,6 +4,7 @@ import com.nekiplay.neopathfinder.pathing.actions.SimpleMoveOptions
 import com.lambda.Lambda
 import com.nekiplay.neopathfinder.pathing.core.PathingChunk
 import com.nekiplay.neopathfinder.pathing.coarse.approachRoute
+import com.nekiplay.neopathfinder.pathing.coarse.canWalkOntoRoute
 import com.nekiplay.neopathfinder.pathing.coarse.initialRoute
 import com.nekiplay.neopathfinder.pathing.coarse.restoreGuidance
 import com.nekiplay.neopathfinder.pathing.coarse.ChunkCorridor
@@ -21,6 +22,7 @@ import com.nekiplay.neopathfinder.pathing.coarse.SpeedClass
 import com.nekiplay.neopathfinder.pathing.core.PLANNER_THREAD_PRIORITY
 import com.nekiplay.neopathfinder.pathing.core.Stance
 import com.nekiplay.neopathfinder.pathing.debug.PlanningDebugChannel
+import com.nekiplay.neopathfinder.pathing.world.CoarseVoxelView
 import com.nekiplay.neopathfinder.pathing.world.streaming.PathingWorld
 import net.minecraft.world.phys.Vec3
 import java.util.concurrent.atomic.AtomicLongArray
@@ -178,9 +180,14 @@ internal class CoarseService(
 		frame
 	}
 
-	fun resumable(leg: Int, start: Stance, speed: SpeedClass): Frame? {
+	fun resumable(leg: Int, start: Stance, speed: SpeedClass, view: CoarseVoxelView): Frame? {
 		follow(leg, start, speed)
-		return lock.withLock { standing(leg) }?.takeIf { it.labels.maps(start) }
+		val frame = lock.withLock { standing(leg)?.takeIf { it.goal == goals[leg] } } ?: return null
+		if (frame.labels.maps(start)) return frame
+		if (!frame.provisional || frame.route.goal != frame.goal) return null
+		if (!frame.labels.canWalkOntoRoute(start, view, moves)) return null
+		LOG.info("Resuming provisional route from {} via an adjacent walk", start)
+		return frame
 	}
 
 	fun awaitRoute(leg: Int, start: Stance, cancelled: () -> Boolean, requireSettled: Boolean = false, arrives: (Stance) -> Boolean = { it == goals[leg] }): Frame? {

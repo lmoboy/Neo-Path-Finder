@@ -4,6 +4,7 @@ import com.nekiplay.neopathfinder.pathing.actions.CoarseEdge
 import com.nekiplay.neopathfinder.pathing.core.MovementId
 import com.nekiplay.neopathfinder.pathing.core.Stance
 import com.nekiplay.neopathfinder.pathing.world.CoarseVoxel
+import com.nekiplay.neopathfinder.pathing.world.CoarseVoxelView
 import com.nekiplay.neopathfinder.pathing.world.CollisionClass
 import it.unimi.dsi.fastutil.longs.Long2DoubleOpenHashMap
 import kotlin.math.abs
@@ -41,6 +42,22 @@ internal fun CoarsePlanner.walkCorridor(nodes: List<Stance>, revision: Long, can
 		edges += edge
 	}
 	return CoarseRoutePlan(revision, nodes, edges, edges.sumOf { it.lowerBoundTicks }, edges.flatMapTo(HashSet()) { it.readSet })
+}
+
+// A provisional route labels only its own nodes. A correction can leave the
+// player between them. The follower can guide one edge into a labelled node.
+internal fun FieldLabels.canWalkOntoRoute(start: Stance, view: CoarseVoxelView, moves: SimpleMoveLibrary): Boolean {
+	if (!view.isKnown(start.x, start.y, start.z)) return false
+	val terrain = view.cursor()
+	for (step in moves.templates) {
+		if (step.movement != MovementId.WALK || step.dy != 0) continue
+		val to = start.offset(step.dx, 0, step.dz)
+		if (!maps(to) || !view.isKnown(to.x, to.y, to.z)) continue
+		if (view.entityAt(to.x, to.y, to.z) || view.entityAt(to.x, to.y + 1, to.z)) continue
+		val edge = step.directEdge(terrain, start) ?: continue
+		if (edge.to == to && edge.standingStart && edge.flips.isEmpty()) return true
+	}
+	return false
 }
 
 internal fun CoarseRoutePlan.walkLabels(): FieldLabels {

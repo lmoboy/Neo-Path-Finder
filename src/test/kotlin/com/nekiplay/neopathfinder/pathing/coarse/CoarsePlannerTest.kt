@@ -12,6 +12,33 @@ import org.junit.Test
 
 class CoarsePlannerTest {
 	@Test
+	fun correctedPositionCanRejoinOnlyAcrossAnOpenWalk() {
+		val view = WarmFlatView()
+		val start = Stance(0, 0, 0)
+		val moves = CoarsePlanningState.libraryFor(SimpleMoveOptions())
+		val planner = CoarsePlanner(view, moves, start, Stance(16, 0, 0))
+		val labels = requireNotNull(planner.straightWalk(start, 0L) { false }).walkLabels()
+		val corrected = Stance(8, 0, 1)
+		assertFalse(labels.maps(corrected))
+		assertTrue(labels.canWalkOntoRoute(corrected, view, moves))
+		assertFalse(labels.canWalkOntoRoute(Stance(8, 0, 2), view, moves))
+		assertFalse(labels.canWalkOntoRoute(Stance(8, 1, 1), view, moves))
+		val unknown = object : CoarseVoxelView by view {
+			override fun isKnown(x: Int, y: Int, z: Int) = z != 0
+		}
+		val occupied = object : CoarseVoxelView by view {
+			override fun entityAt(x: Int, y: Int, z: Int) = z == 0
+		}
+		val blocked = object : CoarseVoxelView by view {
+			override fun cursor() = this
+			override fun voxel(x: Int, y: Int, z: Int) = if (z == 0) CoarseVoxel.FULL_BLOCK else view.voxel(x, y, z)
+		}
+		assertFalse("unknown", labels.canWalkOntoRoute(corrected, unknown, moves))
+		assertFalse("occupied", labels.canWalkOntoRoute(corrected, occupied, moves))
+		assertFalse("blocked", labels.canWalkOntoRoute(corrected, blocked, moves))
+	}
+
+	@Test
 	fun forwardGuidanceDetoursAndHonorsCancellation() {
 		val start = Stance(0, 0, 0)
 		val goal = Stance(70, 0, 6)

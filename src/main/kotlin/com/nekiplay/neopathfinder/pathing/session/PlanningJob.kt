@@ -101,7 +101,9 @@ internal class PlanningJob(
 		}
 		val began = System.nanoTime()
 		enter("awaiting a coarse route from $start")
-		val resumedFrame = if (resumed) coarse.resumable(leg, start, SpeedClass.of(preparation.initial.velocity.horizontalDistance())) else null
+		val resumedFrame = if (resumed) {
+			coarse.resumable(leg, start, SpeedClass.of(preparation.initial.velocity.horizontalDistance()), snapshot)
+		} else null
 		if (resumed && resumedFrame == null && rehearsal == null && CoarseService.elevated(start, goal)) {
 			// A short opening walk may end between two jump nodes. Reuse only
 			// the exit location and certify a fresh crossing from the new body.
