@@ -5,6 +5,7 @@ import com.nekiplay.neopathfinder.pathing.coarse.CoarsePlanningState
 import com.nekiplay.neopathfinder.pathing.coarse.restoreGuidance
 import com.nekiplay.neopathfinder.pathing.core.PathingChunk
 import com.nekiplay.neopathfinder.pathing.core.Stance
+import com.nekiplay.neopathfinder.pathing.core.VoxelPos
 import com.nekiplay.neopathfinder.pathing.world.snapshot.SimulationSnapshotBounds
 import com.nekiplay.neopathfinder.pathing.world.snapshot.SnapshotBlockPhysics
 import com.nekiplay.neopathfinder.pathing.world.snapshot.SnapshotSimulationEnvironment
@@ -49,6 +50,19 @@ class NavigationCacheTest {
 		assertNull(index.find(Stance(17, 0, 0), Stance(22, 0, 0)))
 		val remaining = line(53, 90)
 		assertEquals(remaining, index.find(remaining.first(), remaining.last()))
+	}
+
+	@Test
+	fun localEditAcrossChunkBorderKeepsOtherFloors() {
+		val lower = line(-32, 31)
+		val upper = lower.map { it.offset(0, 40, 0) }
+		val index = NavigationCache(file)
+		index.remember(lower)
+		index.remember(upper)
+		index.invalidate(emptySet(), setOf(VoxelPos(-1, -1, 0)))
+		assertNull(index.find(lower.first(), lower.last()))
+		assertNull(index.find(Stance(0, 0, 0), Stance(4, 0, 0)))
+		assertEquals(upper, index.find(upper.first(), upper.last()))
 	}
 
 	@Test

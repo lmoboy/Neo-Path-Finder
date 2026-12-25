@@ -2,7 +2,6 @@ package com.nekiplay.neopathfinder.pathing.session
 
 import com.nekiplay.neopathfinder.pathing.actions.SimpleMoveOptions
 import com.lambda.Lambda
-import com.nekiplay.neopathfinder.pathing.core.PathingChunk
 import com.nekiplay.neopathfinder.pathing.coarse.approachRoute
 import com.nekiplay.neopathfinder.pathing.coarse.canWalkOntoRoute
 import com.nekiplay.neopathfinder.pathing.coarse.initialRoute
@@ -309,7 +308,7 @@ internal class CoarseService(
 		if (batch != null && !batch.isEmpty) {
 			val began = System.nanoTime()
 			revision = batch.revision
-			world?.navigation?.invalidate(batch.chunks + batch.mutations.map { PathingChunk.containing(it) })
+			world?.navigation?.invalidate(batch.chunks, batch.mutations)
 			val applied = HashSet<SharedEdges>()
 			for (leg in legs.indices) {
 				legs[leg].applyEvents(batch, maxStances = 0, applied = applied)

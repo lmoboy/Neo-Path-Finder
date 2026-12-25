@@ -3,8 +3,10 @@ package com.nekiplay.neopathfinder.pathing.world.store
 import com.lambda.Lambda.LOG
 import com.nekiplay.neopathfinder.pathing.core.PathingChunk
 import com.nekiplay.neopathfinder.pathing.core.Stance
+import com.nekiplay.neopathfinder.pathing.core.VoxelPos
 import com.nekiplay.neopathfinder.pathing.world.store.PortalGraph.Companion.MAX_NODES
 import com.nekiplay.neopathfinder.pathing.world.store.PortalGraph.Companion.MAX_RUN_EDGES
+import it.unimi.dsi.fastutil.longs.LongOpenHashSet
 import net.minecraft.core.BlockPos
 import java.io.DataInputStream
 import java.io.DataOutputStream
@@ -91,11 +93,22 @@ internal class NavigationCache(private val file: Path) {
 	}
 
 	@Synchronized
-	fun invalidate(changed: Set<PathingChunk>) {
-		if (changed.isEmpty()) return
+	fun invalidate(changed: Set<PathingChunk>, edits: Set<VoxelPos> = emptySet()) {
+		if (changed.isEmpty() && edits.isEmpty()) return
 		val affected = HashSet<PathingChunk>()
 		for (chunk in changed) for (x in -1..1) for (z in -1..1) affected += PathingChunk(chunk.x + x, chunk.z + z)
-		fun touches(path: List<Stance>) = path.any { it.chunk() in affected }
+		// Local edits often occur on other floors of the same chunk. Evict nearby
+		// hints in four-block cells. Every retained edge still needs a fresh probe.
+		val nearby = LongOpenHashSet()
+		for (cell in edits) {
+			for (x in ((cell.x - 1) shr 2)..((cell.x + 1) shr 2))
+				for (z in ((cell.z - 1) shr 2)..((cell.z + 1) shr 2))
+					for (y in ((cell.y - 3) shr 2)..((cell.y + 2) shr 2))
+						nearby.add(BlockPos.asLong(x, y, z))
+		}
+		fun touches(path: List<Stance>) = path.any {
+			it.chunk() in affected || nearby.contains(BlockPos.asLong(it.x shr 2, it.y shr 2, it.z shr 2))
+		}
 		if (routes.values.removeIf(::touches)) dirty = true
 		if (runs.removeIf(::touches)) {
 			graph = null
