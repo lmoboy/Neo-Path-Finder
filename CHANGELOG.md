@@ -6,6 +6,7 @@ which are not part of this pathfinder-only build. They have been removed.
 ## Unreleased
 
 ### Build
+- Bump the mod version to 1.1.7 for teleport recovery and bounce physics.
 - Bump the mod version to 1.1.6 for route startup recovery.
 - Bump the mod version to 1.1.5 for faster steering and collision checks.
 - Bump the mod version to 1.1.4 for route recovery and saved chunk crossings.
