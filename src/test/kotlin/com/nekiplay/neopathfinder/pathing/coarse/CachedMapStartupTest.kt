@@ -137,6 +137,58 @@ class CachedMapStartupTest {
 		}
 	}
 
+	/** Replay the teleport retry using a private copy of the singleplayer navigation index. */
+	@Test
+	fun repeatedLobbyGuidance() {
+		val source = System.getenv("NEOPATH_OFFLINE_CHUNKS")?.let(::File)
+		val navigation = source?.parentFile?.resolve("navigation.bin")
+		assumeTrue("Requires the recorded offline lobby route", navigation?.isFile == true)
+		SharedConstants.tryDetectVersion()
+		Bootstrap.bootStrap()
+		check(source!!.copyRecursively(folder.root.resolve("chunks")))
+		navigation!!.copyTo(folder.root.resolve("navigation.bin"))
+		val start = Stance(-79, 200, -122)
+		val goal = Stance(-98, 142, 111)
+		val bounds = SimulationSnapshotBounds(-256, -64, -320, 191, 319, 271)
+		val options = SimpleMoveOptions(
+			jumpPenaltyTicks = 20.0, maxWalkOffDepth = SimpleMoveOptions.FULL_WALK_OFF_DEPTH,
+			maxDropSpan = SimpleMoveOptions.FULL_DROP_SPAN, maxJumpDrop = SimpleMoveOptions.FULL_JUMP_DROP,
+		)
+		CoarsePlanningState.prewarm(options)
+		TerrainDiskCache(folder.root.toPath(), -4, 24, 4903).use { cache ->
+			val saved = cache.navigation.find(start, goal)
+			assumeTrue("Requires the recorded start and destination", saved != null && saved.size >= 24)
+			val starts = saved!!.distinct().take(20)
+			check(starts.size == 20)
+			val fresh = System.getenv("NEOPATH_FRESH_ROUTES") == "1"
+			for (learned in if (fresh) listOf(true, false) else listOf(true)) {
+				val samples = starts.mapIndexed { index, from ->
+					val begin = System.nanoTime()
+					fun elapsed() = (System.nanoTime() - begin) / 1e6
+					val sourceCopy = CachedSource(cache, if (learned) cache.navigation else null, minSectionY = -4)
+					val world = PathingWorld(bounds, sourceCopy, options.hazards)
+					try {
+						val service = CoarseService(world, listOf(goal), {
+							listOf(CoarsePlanningState(world.snapshot, options, from, goal))
+						}, listOf(from), 250_000, startupOptions = options)
+						service.use {
+							it.start()
+							val frame = requireNotNull(it.awaitRoute(0, from, { elapsed() > 8400 })) { "No route from $from" }
+							val ms = elapsed()
+							check(frame.route.nodes.first() == from && frame.route.goal == goal)
+							check(frame.provisional && frame.route.edges.all { edge -> edge.standingStart && edge.flips.isEmpty() })
+							println("BENCH retry=$index learned=$learned start=$from nodes=${frame.route.nodes.size} routeMs=$ms")
+							ms
+						}
+					} finally {
+						world.close()
+					}
+				}.sorted()
+				println("BENCH learned=$learned n=20 medianMs=${(samples[9] + samples[10]) / 2} p95Ms=${samples[18]} maxMs=${samples.last()}")
+			}
+		}
+	}
+
 	/** Replay short input sequences on the singleplayer copy of the lobby, including its negative build height. */
 	@Test
 	fun offlineLobbyMovement() {
