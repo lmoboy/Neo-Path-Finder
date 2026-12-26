@@ -100,6 +100,9 @@ internal class CoarseService(
 	private var closed = false
 
 	@Volatile
+	private var approachChecked = false
+
+	@Volatile
 	private var settling: PhaseTimings? = null
 
 	@Volatile
@@ -197,6 +200,7 @@ internal class CoarseService(
 		var target = goal(leg)
 		var retryAt = if (frame(leg)?.start?.let { it != start } == true) began else began + RETRY_DELAY_NANOS
 		var retries = 0
+		var checkSaved = !requireSettled && startupOptions != null && world?.navigation != null
 		while (!cancelled() && !closed) {
 			follow(leg, start, SpeedClass.STOPPED, waiting = true)
 			if (goal(leg) != target) {
@@ -206,14 +210,23 @@ internal class CoarseService(
 				frame = null
 				hopelessSince = 0L
 			}
+			val now = System.nanoTime()
 			if (!requireSettled && frame == null && startupOptions != null && world != null &&
-				retries < 2 && System.nanoTime() >= retryAt && !hopeless(leg, start)
+				retries < 2 && !hopeless(leg, start)
 			) {
-				retryGuidance(world, leg, start, target, cancelled)
-				retries++
-				retryAt = System.nanoTime() + RETRY_DELAY_NANOS
+				// Recheck late hints after one tick. Give the primary search
+				// a longer head start before running another forward search.
+				if (now >= retryAt) {
+					checkSaved = false
+					retryGuidance(world, leg, start, target, cancelled, savedOnly = false)
+					retries++
+					retryAt = System.nanoTime() + RETRY_DELAY_NANOS
+				} else if (checkSaved && approachChecked && now - began >= HINT_POLL_MILLIS * 1_000_000L) {
+					checkSaved = false
+					retryGuidance(world, leg, start, target, cancelled, savedOnly = true)
+				}
 			}
-			val next = awaitFrame(leg, ROUTE_POLL_MILLIS) {
+			val next = awaitFrame(leg, if (checkSaved) HINT_POLL_MILLIS else ROUTE_POLL_MILLIS) {
 				it.start == start && it.goal == target && it !== frame && (!requireSettled || !it.provisional)
 			}
 			if (cancelled() || closed) return null
@@ -231,7 +244,7 @@ internal class CoarseService(
 	}
 
 	// Run on the waiting job. It must never acquire the graph build lock or touch D* state.
-	private fun retryGuidance(source: PathingWorld, leg: Int, start: Stance, goal: Stance, cancelled: () -> Boolean) {
+	private fun retryGuidance(source: PathingWorld, leg: Int, start: Stance, goal: Stance, cancelled: () -> Boolean, savedOnly: Boolean) {
 		val previous = frame(leg)
 		if (previous?.start == start) return
 		val began = System.nanoTime()
@@ -245,6 +258,7 @@ internal class CoarseService(
 		fun stop() = obsolete() || System.nanoTime() - began >= RETRY_BUDGET_NANOS
 		val library = moves
 		val saved = restoreSaved(source, library, start, goal, ::stop)
+		if (saved == null && (savedOnly || stop())) return
 		val route = saved ?: if (elevated(start, goal))
 			approachRoute(source.snapshot, library, start, goal, version, ::stop)
 		else forwardRoute(source.snapshot, library, start, goal, version, cancelled = ::stop)
@@ -339,6 +353,7 @@ internal class CoarseService(
 	private fun run() {
 		try {
 			publishApproach()
+			approachChecked = true
 			Thread.currentThread().priority = PLANNER_THREAD_PRIORITY
 			build()
 			while (!closed) {
@@ -594,6 +609,7 @@ internal class CoarseService(
 		const val FORWARD_BUDGET_NANOS = 3_500_000_000L
 		const val FULL_ROUTE_WAIT_MILLIS = 8_000L
 		const val HOPELESS_MILLIS = 1_000L
+		const val HINT_POLL_MILLIS = 50L
 		const val ROUTE_POLL_MILLIS = 100L
 		const val EPOCH_NANOS = 100_000_000L
 		const val IDLE_MILLIS = 250L
