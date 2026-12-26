@@ -148,6 +148,14 @@ object Vanilla {
 	const val HONEY_DRAG = 0.98F
 }
 
+/** 26.2 applies gravity and air drag for the fraction of the tick before impact. */
+internal fun reboundVelocity(incoming: Double, movedY: Double, gravity: Double, restitution: Double): Double {
+	if (incoming >= 0.0 || -incoming < gravity || restitution <= 0.0) return 0.0
+	val fraction = movedY / incoming
+	val drag = 1.0 + fraction * (Vanilla.VERTICAL_DRAG.toDouble() - 1.0)
+	return (fraction * gravity - incoming) * drag * restitution
+}
+
 internal fun BlockState.bounceFactor(): Double = when {
 	`is`(Blocks.SLIME_BLOCK) -> Vanilla.SLIME_BOUNCE_FACTOR
 	block is BedBlock -> Vanilla.BED_BOUNCE_FACTOR.toDouble()

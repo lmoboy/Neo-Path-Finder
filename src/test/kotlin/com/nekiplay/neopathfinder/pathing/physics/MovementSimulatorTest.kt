@@ -1,6 +1,7 @@
 package com.nekiplay.neopathfinder.pathing.physics
 
 import com.nekiplay.neopathfinder.pathing.actions.InputTape
+import com.nekiplay.neopathfinder.pathing.launch.BallisticProfile
 import com.nekiplay.neopathfinder.pathing.rollout.FramePrefixes
 import com.nekiplay.neopathfinder.pathing.rollout.TrajectoryRolloutEngine
 import com.nekiplay.neopathfinder.pathing.actions.families.jump.feasibleDelays
@@ -26,6 +27,40 @@ class MovementSimulatorTest {
 			if (box.minY <= 0) BlockPos(0, -1, 0) else null
 		override fun adjustMovementForCollisions(movement: Vec3, boundingBox: AABB, onGround: Boolean, stepHeight: Double) =
 			Vec3(movement.x, maxOf(movement.y, -boundingBox.minY), movement.z)
+	}
+
+	private fun pad(restitution: Double) = object : SimulationEnvironment by Floor {
+		override fun bounceFactor(pos: BlockPos) = restitution
+		override fun dampensSteppingSpeed(pos: BlockPos) = restitution == 1.0
+	}
+
+	@Test
+	fun lobbySlimeLandingMatchesTheRecordedSixteenBlockDrop() {
+		val initial = MovementSimulationState.synthetic(profile, Vec3(0.0, 16.0, 0.0), Rotation.ZERO, onGround = false)
+		val simulator = MovementSimulator(profile, pad(1.0), initial)
+		val input = MovementSimulationInput()
+		val landing = generateSequence { simulator.tickMovement(input) }.take(30).first { it.onGround }
+		assertEquals(1.3033443454849887, landing.velocity.y, 1e-12)
+		val arc = requireNotNull(BallisticProfile.VANILLA.bounce(entrySpeed = 0.0, drop = 16.0, rise = -15.0))
+		assertEquals(landing.velocity.y, arc.heights[arc.contacts.single() + 1] + 16.0, 1e-12)
+	}
+
+	@Test
+	fun standingGravityAndSneakingSuppressRebounds() {
+		val resting = -0.0784000015258789
+		for (factor in listOf(1.0, Vanilla.BED_BOUNCE_FACTOR.toDouble())) {
+			val simulator = MovementSimulator(profile, pad(factor), start.copy(velocity = Vec3(0.0, resting, 0.0)))
+			repeat(8) {
+				val landed = simulator.tickMovement(MovementSimulationInput())
+				assertTrue(landed.onGround)
+				assertEquals(resting, landed.velocity.y, 1e-12)
+			}
+			val falling = start.copy(velocity = Vec3(0.0, -0.5, 0.0), onGround = false)
+			val sneak = MovementSimulator(profile, pad(factor), falling).tickMovement(MovementSimulationInput(sneak = true))
+			assertEquals(resting, sneak.velocity.y, 1e-12)
+			val normal = MovementSimulator(profile, pad(factor), falling).tickMovement(MovementSimulationInput())
+			assertEquals((0.5 * factor - profile.gravity) * Vanilla.VERTICAL_DRAG, normal.velocity.y, 1e-12)
+		}
 	}
 
 	@Test

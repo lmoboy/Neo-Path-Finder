@@ -444,20 +444,16 @@ class MovementSimulator(
 			)
 		}
 
-		if (verticalCollision) onEntityLand()
+		if (verticalCollision) onEntityLand(movement.y)
 
 		velocityAffectingPos = posWithYOffset(Vanilla.VELOCITY_AFFECTING_POS_OFFSET.toDouble())
 		val velocityMultiplier = blockMultiplier(environment::velocityMultiplier)
 		velocity *= Vec3(velocityMultiplier, 1.0, velocityMultiplier)
 	}
 
-	private fun onEntityLand() {
-		val bounce = if (isSneaking) 0.0 else environment.bounceFactor(posWithYOffset(Vanilla.LANDING_POS_OFFSET.toDouble()))
-		velocity = if (bounce > 0.0 && velocity.y < 0.0) {
-			Vec3(velocity.x, -velocity.y * bounce, velocity.z)
-		} else {
-			Vec3(velocity.x, 0.0, velocity.z)
-		}
+	private fun onEntityLand(movedY: Double) {
+		val bounce = if (onGround && !isSneaking) environment.bounceFactor(posWithYOffset(Vanilla.LANDING_POS_OFFSET.toDouble())) else 0.0
+		velocity = Vec3(velocity.x, reboundVelocity(velocity.y, movedY, effectiveGravity(), bounce), velocity.z)
 	}
 
 	private fun tickBlockCollision() {

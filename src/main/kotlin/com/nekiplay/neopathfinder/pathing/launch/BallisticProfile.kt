@@ -3,6 +3,7 @@ package com.nekiplay.neopathfinder.pathing.launch
 import com.nekiplay.neopathfinder.pathing.core.DEGENERATE_LENGTH
 import com.nekiplay.neopathfinder.pathing.physics.PlayerPhysicsProfile
 import com.nekiplay.neopathfinder.pathing.physics.Vanilla
+import com.nekiplay.neopathfinder.pathing.physics.reboundVelocity
 import com.nekiplay.neopathfinder.pathing.world.Footing
 import com.nekiplay.neopathfinder.pathing.world.snapshot.SnapshotBlockPhysics
 import java.util.concurrent.ConcurrentHashMap
@@ -413,8 +414,8 @@ data class BallisticProfile(
 			distance += velocity
 
 			if (height >= floor && height + verticalVelocity <= floor) {
+				verticalVelocity = reboundVelocity(verticalVelocity, floor - height, gravity, bounceFactor)
 				height = floor
-				verticalVelocity = -verticalVelocity * bounceFactor
 				contactTicks?.set(contacts, tick)
 				contacts++
 				floor = when {

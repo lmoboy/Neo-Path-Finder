@@ -56,6 +56,7 @@ which are not part of this pathfinder-only build. They have been removed.
 - Keep up to 256 recent chunks in memory per terrain cache.
 
 ### Fixes
+- Match 26.2 landing speed on slime and beds and prevent rebounds at rest.
 - Ignore stale client chunk slots after teleport so they cannot hide cached terrain.
 - Test that a saved route cannot bypass a missing or blocked destination.
 - Show progress after 1.5 seconds of planning and log the first certified path.
