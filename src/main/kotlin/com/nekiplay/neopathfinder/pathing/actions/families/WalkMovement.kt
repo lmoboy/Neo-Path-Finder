@@ -142,7 +142,7 @@ object WalkMovement : Movement {
 	)
 
 	private fun walks(step: CoarseEdge, context: ProposalContext): List<TrajectoryDecision> = buildList {
-		val chain = context.steering.chain(context.body.stance, step.to, SteeringField.PURSUIT_CHAIN_LENGTH)
+		val chain = context.steering.chain(context.body.stance, step.to, WALK_LOOKAHEAD_SEGMENTS)
 		val styles = if (bendsWithin(chain, WALK_LOOKAHEAD_SEGMENTS)) WALK_STYLES else STRAIGHT_STYLES
 		for (sprint in context.constraints.sprintModes) {
 			for ((lookAhead, ease) in styles) {
