@@ -17,6 +17,9 @@ internal class PlanningSession(@Volatile private var attached: Boolean = true) :
 	private var executionFrame: Int? = null
 
 	@Volatile
+	private var holding = false
+
+	@Volatile
 	private var adopted: Long = 0L
 
 	@Volatile
@@ -30,7 +33,18 @@ internal class PlanningSession(@Volatile private var attached: Boolean = true) :
 		executionFrame = frame
 	}
 
+	fun hold(frame: Int) {
+		executionFrame = frame
+		holding = true
+	}
+
+	// A refused complete plan cannot be refined against the shorter tape still in use.
+	// Let completion offer the best plan and release the launcher for a successor.
+	fun canRefineLive(spineSequence: Int): Boolean =
+		cursorFrame() != null && !holding && (refused < spineSequence || adopted >= spineSequence)
+
 	fun adopt(frame: Int, sequence: Long) {
+		holding = false
 		executionFrame = frame
 		adopted = sequence
 	}

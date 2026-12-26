@@ -16,6 +16,24 @@ import org.junit.Test
 
 class PathingSessionTest {
 	@Test
+	fun liveRefinementYieldsWhenThePartialTapeCannotContinue() {
+		val session = PlanningSession()
+		session.adopt(428, 7)
+		assertTrue(session.canRefineLive(8))
+		session.refuse(8)
+		assertFalse(session.canRefineLive(8))
+		assertTrue(session.canRefineLive(9))
+		session.hold(451)
+		assertEquals(451, session.cursorFrame())
+		assertFalse(session.canRefineLive(9))
+
+		// An accepted extension clears the hold. A later rejected edit can roll back to it.
+		session.adopt(451, 9)
+		session.refuse(10)
+		assertTrue(session.canRefineLive(9))
+	}
+
+	@Test
 	fun rotationRequestCarriesPathingConfigAndMode() {
 		val lock = SmoothRotationConfig(40.0, 80.0, 2.5, RotationMode.Lock)
 		val yawOnly = pathingRotationRequest(lock, 45.0)

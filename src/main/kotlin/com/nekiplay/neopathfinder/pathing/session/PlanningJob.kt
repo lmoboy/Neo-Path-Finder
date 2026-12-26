@@ -9,7 +9,6 @@ import com.nekiplay.neopathfinder.pathing.debug.ImprovementDiff
 import com.nekiplay.neopathfinder.pathing.debug.PlanDump
 import com.nekiplay.neopathfinder.pathing.debug.PlanningDebugChannel
 import com.nekiplay.neopathfinder.pathing.physics.SimulationEnvironmentException
-import com.nekiplay.neopathfinder.pathing.search.ExecutionFeedback
 import com.nekiplay.neopathfinder.pathing.search.MotionPlanResult
 import com.nekiplay.neopathfinder.pathing.search.PlanImprover
 import com.nekiplay.neopathfinder.pathing.search.PlanLeg
@@ -29,7 +28,7 @@ internal class PlanningJob(
 	private val preparation: PlanningPreparation,
 	private val journey: PlanningJourney,
 	private val cancelled: () -> Boolean,
-	private val execution: ExecutionFeedback,
+	private val execution: PlanningSession,
 	private val publish: (PublishedPath, Boolean) -> Unit,
 	private val rehearsal: Rehearsal? = null,
 	private val onRehearsal: (RehearsalPoint, PublishedPath) -> Unit = { _, _ -> },
@@ -213,16 +212,17 @@ internal class PlanningJob(
 	private fun improveLive(outcome: PathPlanResult, follower: CoarseFollower): PathPlanResult {
 		if (!preparation.liveImprover || cancelled()) return outcome
 		val path = (outcome as? PathPlanResult.Planned)?.path?.takeUnless { it.partial } ?: return outcome
-		if (execution.cursorFrame() == null) return outcome
+		if (!execution.canRefineLive(path.publicationSequence)) return outcome
 		val legs = follower.planLegs(leg) ?: return outcome
 		return improve(path, legs, preparation.startedMillis, live = true)
 	}
 
 	private fun improve(spine: PublishedPath, legs: List<PlanLeg>, began: Long, live: Boolean): PathPlanResult {
 		val label = if (live) "Live improver" else "Rehearsal improver"
+		fun stopRefining() = cancelled() || (live && !execution.canRefineLive(spine.publicationSequence))
 		val refiner = PlanRefiner(
 			coarse.moves.catalog, legs, preparation.initial, preparation.profile, snapshot, preparation.seedConfig,
-			preparation.improverThreads, cancelled,
+			preparation.improverThreads, ::stopRefining,
 		)
 		try {
 			var plan = PlanRefiner.Plan(spine.plan.segments, spine.legTouches)
@@ -233,7 +233,7 @@ internal class PlanningJob(
 			val improver = PlanImprover(refiner, plan, Random(System.nanoTime()))
 			var improvedAt = System.currentTimeMillis()
 			var certifyFailures = 0
-			while (!cancelled()) {
+			while (!stopRefining()) {
 				val performing = live || rehearsal?.performing == true
 				var minFrame = 0
 				if (performing) {

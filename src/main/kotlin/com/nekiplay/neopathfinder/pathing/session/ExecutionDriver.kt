@@ -184,12 +184,11 @@ internal class ExecutionDriver(private val walk: PathingSession) {
 			)
 		}
 		walk.tickInput = if (player.isInWater()) TREAD_WATER_INPUT else ALIGNMENT_INPUT
-		walk.launcher.current?.updateExecutionFrame(replay.cursor.nextFrame)
+		walk.launcher.current?.hold(replay.cursor.nextFrame)
 		walk.face(path.plan.frames.last().state.rotation.yaw)
 		walk.state = State.Executing(replay.cursor.nextFrame, path.plan.tape.frameCount, walk.leg)
 
 		if (walk.launcher.current == null) {
-			replay.holding = false
 			with(walk.launcher) { resumeAfterHold() }
 		}
 	}
