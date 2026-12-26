@@ -575,7 +575,7 @@ internal class CoarseService(
 			return interrupted
 		}
 		if (obsolete()) return
-		backlogs[leg] = timings.measure("sync") { planner.continueSync(SYNC_SLICE_STANCES, near = start) }
+		backlogs[leg] = timings.measure("sync") { planner.continueSync(SYNC_SLICE_STANCES, start, ::obsolete) }
 		if (backlogs[leg]) dirty[leg] = true
 		if (obsolete()) return
 		if (!backlogs[leg] && lock.withLock { frames[leg] == null }) {

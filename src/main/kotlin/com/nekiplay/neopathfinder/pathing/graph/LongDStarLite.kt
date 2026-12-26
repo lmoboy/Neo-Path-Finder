@@ -241,14 +241,17 @@ class LongDStarLite(
 		ordered.sort()
 
 		var changed = false
-		for (node in ordered) {
-			val slot = nodes.find(node)
-			if (slot < 0) continue
-			if (reconsider(slot)) changed = true
-			if (!pullIn || !sameCost(nodes.g(slot), nodes.rhs(slot))) continue
-			val predecessors = graph.unknownPredecessorsInto(node, predecessorScratch, unknown).copy()
-			for (i in 0 until predecessors.size) if (pullIn(predecessors.node(i))) changed = true
-		}
+		for (node in ordered) if (synchronizeNode(node, pullIn)) changed = true
+		return changed
+	}
+
+	internal fun synchronizeNode(node: Long, pullIn: Boolean): Boolean {
+		val slot = nodes.find(node)
+		if (slot < 0) return false
+		var changed = reconsider(slot)
+		if (!pullIn || !sameCost(nodes.g(slot), nodes.rhs(slot))) return changed
+		val predecessors = graph.unknownPredecessorsInto(node, predecessorScratch, unknown).copy()
+		for (i in 0 until predecessors.size) if (pullIn(predecessors.node(i))) changed = true
 		return changed
 	}
 

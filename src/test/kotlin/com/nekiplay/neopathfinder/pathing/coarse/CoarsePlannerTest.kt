@@ -30,6 +30,30 @@ class CoarsePlannerTest {
 	}
 
 	@Test
+	fun interruptedTerrainSyncResumesWithoutLosingOrRepeatingStances() {
+		val start = Stance(0, 0, 0)
+		val goal = Stance(64, 0, 0)
+		val planner = CoarsePlanner(WarmFlatView(), CoarsePlanningState.libraryFor(SimpleMoveOptions()), start, goal)
+		assertTrue(planner.repair().converged)
+		val before = requireNotNull(planner.routePlan(0))
+		val known = mutableListOf<Stance>()
+		planner.forEachGraphStance { x, y, z -> known += Stance(x, y, z) }
+		assertTrue(known.size > 64)
+		planner.markForSync(known)
+		val initial = planner.syncedStances
+		var polls = 0
+		assertTrue(planner.continueSync(64, start) { ++polls >= 2 })
+		val completed = planner.syncedStances - initial
+		assertTrue(completed in 1L..63L)
+		assertTrue(planner.continueSync(Int.MAX_VALUE, start) { true })
+		assertEquals(initial + completed, planner.syncedStances)
+		assertFalse(planner.continueSync())
+		assertEquals(initial + known.size, planner.syncedStances)
+		assertTrue(planner.repair().converged)
+		assertEquals(before.nodes, requireNotNull(planner.routePlan(1)).nodes)
+	}
+
+	@Test
 	fun sparseGuidanceMatchesAllEdgesAcrossSpeedAndLabelChanges() {
 		val view = WarmFlatView()
 		val moves = CoarsePlanningState.libraryFor(SimpleMoveOptions())

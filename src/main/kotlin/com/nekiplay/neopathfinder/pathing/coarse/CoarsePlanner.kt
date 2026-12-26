@@ -456,6 +456,8 @@ class CoarsePlanner(
 
 		const val SEARCH_FIELD_EXPANSIONS = 20_000
 
+		const val SYNC_POLL_STANCES = 32
+
 		const val REPAIR_SLICE = 512
 
 		const val FORWARD_SHARE = 2
@@ -568,20 +570,28 @@ class CoarsePlanner(
 		}
 	}
 
-	fun continueSync(maxStances: Int = Int.MAX_VALUE, near: Stance? = null): Boolean {
+	fun continueSync(maxStances: Int = Int.MAX_VALUE, near: Stance? = null): Boolean =
+		continueSync(maxStances, near) { false }
+
+	internal fun continueSync(maxStances: Int, near: Stance?, cancelled: () -> Boolean): Boolean {
 		if (pending.all { it.isEmpty() } && pendingPullIns.isEmpty()) return false
 		if (maxStances <= 0) return true
-		if (near == null || pending.sumOf { it.size } <= maxStances) {
-			var budget = maxStances
-			for (mode in SyncMode.entries) budget -= synchronize(mode, budget)
-		} else {
-			synchronizeNearest(near, maxStances)
+		val nearest = if (near != null && pending.sumOf { it.size } > maxStances) nearestStances(near, maxStances) else null
+		var budget = maxStances
+		for (mode in SyncMode.entries) {
+			if (budget <= 0) break
+			val chosen = nearest?.get(mode.ordinal)?.toLongArray() ?: pending[mode.ordinal].toLongArray()
+			if (chosen.isEmpty()) continue
+			chosen.sort()
+			val count = minOf(budget, chosen.size)
+			if (!synchronize(mode, chosen, count, cancelled)) return true
+			budget -= count
 		}
 		pullInAround()
 		return pending.any { it.isNotEmpty() }
 	}
 
-	private fun synchronizeNearest(near: Stance, budget: Int) {
+	private fun nearestStances(near: Stance, budget: Int): Array<LongArrayList> {
 		val keys = LongArray(pending.sumOf { it.size })
 		val modes = IntArray(keys.size)
 		var count = 0
@@ -605,32 +615,29 @@ class CoarsePlanner(
 			val index = order[position].toInt()
 			chosen[modes[index]].add(keys[index])
 		}
-		for (mode in SyncMode.entries) synchronize(mode, chosen[mode.ordinal].toLongArray())
+		return chosen
 	}
 
-	private fun synchronize(mode: SyncMode, budget: Int): Int {
+	private fun synchronize(mode: SyncMode, chosen: LongArray, count: Int, cancelled: () -> Boolean): Boolean {
 		val keys = pending[mode.ordinal]
-		if (keys.isEmpty() || budget <= 0) return 0
-		val ordered = keys.toLongArray()
-		ordered.sort()
-		val count = minOf(budget, ordered.size)
-		synchronize(mode, ordered.copyOf(count))
-		return count
-	}
-
-	private fun synchronize(mode: SyncMode, chosen: LongArray) {
-		if (chosen.isEmpty()) return
-		chosen.sort()
-		syncedStances += chosen.size
-		val keys = pending[mode.ordinal]
-		val lifted = LongArrayList(chosen.size * 2)
-		for (key in chosen) {
+		val local = if (mode == SyncMode.LOCAL) LongArrayList(count * 2) else null
+		var done = 0
+		while (done < count) {
+			if (done % SYNC_POLL_STANCES == 0 && cancelled()) break
+			val key = chosen[done]
+			val moving = PackedStance.withSpeed(key, SpeedClass.MOVING)
+			// The pending set is unique and sorted above. Speed occupies the
+			// low bit, so each pair is already in D* update order.
+			search.synchronizeNode(key, pullIn = mode == SyncMode.CHANGED)
+			search.synchronizeNode(moving, pullIn = mode == SyncMode.CHANGED)
+			local?.add(moving)
+			local?.add(key)
 			keys.remove(key)
-			lifted.add(PackedStance.withSpeed(key, SpeedClass.MOVING))
-			lifted.add(key)
+			done++
 		}
-		search.synchronizeAffected(lifted, pullIn = mode == SyncMode.CHANGED)
-		if (mode == SyncMode.LOCAL) pullInFallers(lifted)
+		syncedStances += done
+		if (local != null && done > 0) pullInFallers(local)
+		return done == count
 	}
 
 	private fun pullInFallers(synced: LongArrayList) {
