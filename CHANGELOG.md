@@ -14,6 +14,7 @@ which are not part of this pathfinder-only build. They have been removed.
 - Bump the mod version to 1.1.2 for the descent fix.
 
 ### Performance
+- Avoid duplicate saved-route checks during startup. Log library and validation times.
 - Skip moves that cannot improve steering back onto a provisional route.
 - Benchmark a fresh route from the second lobby start without saved hints.
 - Start on a verified section of a saved walk while distant terrain loads.

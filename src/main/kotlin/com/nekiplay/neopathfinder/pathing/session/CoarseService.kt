@@ -100,6 +100,11 @@ internal class CoarseService(
 	@Volatile
 	private var closed = false
 
+	private class InitialLookup(val start: Stance, val goal: Stance)
+
+	@Volatile
+	private var initialLookup: InitialLookup? = null
+
 	@Volatile
 	private var approachChecked = false
 
@@ -225,9 +230,13 @@ internal class CoarseService(
 			if (!requireSettled && frame == null && startupOptions != null && world != null &&
 				retries < 2 && !hopeless(leg, start)
 			) {
-				// Recheck late hints after one tick. Give the primary search
-				// a longer head start before running another forward search.
-				if (now >= retryAt) {
+				// A cold library can leave the initial restore running when the
+				// first retry becomes due. Give that restore one validation
+				// budget without spending a retry or delaying changed starts.
+				val lookup = initialLookup
+				val sameLookup = leg == 0 && lookup?.start == start && lookup.goal == target &&
+					now - began < RETRY_DELAY_NANOS + RESTORE_BUDGET_NANOS
+				if (now >= retryAt && !sameLookup) {
 					checkSaved = false
 					retryGuidance(world, leg, start, target, cancelled, savedOnly = false)
 					retries++
@@ -372,8 +381,12 @@ internal class CoarseService(
 		val start = starts.first()
 		val goal = goal(0)
 		val began = System.nanoTime()
+		initialLookup = InitialLookup(start, goal)
 		val library = CoarsePlanningState.libraryFor(options)
+		val ready = System.nanoTime()
 		val restored = restoreSaved(source, library, start, goal) { closed || goal(0) != goal }
+		val checked = System.nanoTime()
+		if (restored == null) initialLookup = null
 		if (closed || goal(0) != goal) return
 		val route = restored ?: if (elevated(start, goal)) {
 			val searchStart = System.nanoTime()
@@ -384,13 +397,19 @@ internal class CoarseService(
 		if (!closed && goal == goal(0) && source.revision == route.snapshotRevision) {
 			offer(0, start, goal, route, route.walkLabels(), 0, provisional = true) ?: return
 			if (restored == null) source.navigation?.remember(route.nodes)
-			LOG.info("Approach restored={} started after {} ms and took {} ms with {}", restored != null, (began - requestedNanos) / 1e6, (System.nanoTime() - began) / 1e6, source.terrainLedger())
+			LOG.info("Approach restored={} started after {} ms and took {} ms (library {} ms, saved route {} ms) with {}",
+				restored != null, (began - requestedNanos) / 1e6, (System.nanoTime() - began) / 1e6,
+				(ready - began) / 1e6, (checked - ready) / 1e6, source.terrainLedger())
 		}
 	}
 
 	private fun run() {
 		try {
-			publishApproach()
+			try {
+				publishApproach()
+			} finally {
+				initialLookup = null
+			}
 			approachChecked = true
 			Thread.currentThread().priority = PLANNER_THREAD_PRIORITY
 			build()

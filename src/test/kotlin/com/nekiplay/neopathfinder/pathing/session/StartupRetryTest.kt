@@ -55,6 +55,41 @@ class StartupRetryTest {
 	}
 
 	@Test
+	fun slowInitialLookupDefersDuplicateValidationButCannotBlockRecovery() {
+		val waiting = Thread.currentThread()
+		val entered = CountDownLatch(1)
+		val release = CountDownLatch(1)
+		val cache = NavigationCache(folder.root.toPath().resolve("navigation.bin"))
+		cache.remember(nodes)
+		val source = object : FlatSource() {
+			override val navigation: NavigationCache
+				get() {
+					if (Thread.currentThread() !== waiting) {
+						entered.countDown()
+						release.await(5, TimeUnit.SECONDS)
+					}
+					return cache
+				}
+		}
+		val world = source.world()
+		val service = CoarseService(world, listOf(nodes.last()), { emptyList() },
+			listOf(nodes.first()), 250_000, startupOptions = SimpleMoveOptions())
+		try {
+			service.start()
+			assertTrue(entered.await(5, TimeUnit.SECONDS))
+			val began = System.nanoTime()
+			val frame = requireNotNull(service.awaitRoute(0, nodes.first(), { System.nanoTime() - began > 3_000_000_000L }))
+			assertTrue(frame.publishedNanos - began >= CoarseService.RETRY_DELAY_NANOS + CoarseService.RESTORE_BUDGET_NANOS)
+			assertEquals(nodes, frame.route.nodes)
+			assertEquals(1L, release.count)
+		} finally {
+			service.close()
+			release.countDown()
+			world.close()
+		}
+	}
+
+	@Test
 	fun restoresLateHintAndChangedStartBeforeGraphIsReady() = blockedGraph { service, navigation ->
 		navigation.remember(nodes)
 		val deadline = System.nanoTime() + 4_000_000_000L
