@@ -1,6 +1,8 @@
 package com.nekiplay.neopathfinder.pathing.world.store
 
 import com.lambda.Lambda.LOG
+import com.lambda.util.CommunicationUtils
+import com.lambda.util.FolderRegistry
 import com.nekiplay.neopathfinder.pathing.core.PathingChunk
 import com.nekiplay.neopathfinder.pathing.world.streaming.WorldSpawnInfo
 import net.minecraft.client.Minecraft
@@ -13,6 +15,8 @@ import net.minecraft.world.level.chunk.status.ChunkStatus
 object ChunkRecorder {
 	private var level: ClientLevel? = null
 	private var cache: TerrainDiskCache? = null
+	private val notice by lazy { LegacyCacheNotice(FolderRegistry.cache.resolve("terrain-cache")) }
+	private var checkLegacy = false
 	private val dirty = LinkedHashMap<Long, LevelChunk>()
 	// A server can unload chunks before sending the first position. Bound those
 	// references if it never sends a matching spawn chunk.
@@ -44,7 +48,10 @@ object ChunkRecorder {
 			LOG.info("Selected terrain cache for {}", lobby.folder)
 		}
 		cache = TerrainDiskCache.forWorld(world)
-		if (cache != null) earlyUnloads.clear()
+		if (cache != null) {
+			earlyUnloads.clear()
+			checkLegacy = lobby != null
+		}
 	}
 
 	@JvmStatic
@@ -74,8 +81,12 @@ object ChunkRecorder {
 
 	@JvmStatic
 	fun tick() {
+		if (cache == null && dirty.isNotEmpty()) tryOpen()
+		if (checkLegacy && Minecraft.getInstance().player?.level() === level) {
+			cache?.let { notice.check(it.directory.parent, CommunicationUtils::chat) }
+			checkLegacy = false
+		}
 		if (dirty.isEmpty()) return
-		if (cache == null) tryOpen()
 		val deadline = System.nanoTime() + 2_000_000L
 		val iterator = dirty.values.iterator()
 		while (iterator.hasNext() && cache?.canStore == true) {
@@ -92,6 +103,7 @@ object ChunkRecorder {
 		earlyUnloads.clear()
 		level = null
 		cache = null
+		checkLegacy = false
 	}
 
 	private fun capture(chunk: LevelChunk) {

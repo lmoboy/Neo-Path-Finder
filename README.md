@@ -139,6 +139,8 @@ sessions, so planning can use remembered terrain without waiting for a live chun
 - Early chunks wait for the spawn chunk. Walking, teleports, and movement corrections
   keep the selected folder until the next login or respawn. Each folder has its own
   terrain and learned routes. Previous shared multiplayer caches are ignored.
+  The first time an old cache is found, the mod displays one local chat notice.
+  The old files remain on disk. Singleplayer caches are unchanged.
 - Chunk files are region files with a small binary index and compressed section payloads.
 - A parked journey also keeps its latest certified trajectory, so an identical follow-up
   request can start immediately while normal live planning continues in the background.
