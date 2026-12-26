@@ -68,5 +68,5 @@ internal fun CoarseRoutePlan.walkLabels(): FieldLabels {
 		for (speed in SpeedClass.entries) costs.put(PackedStance.pack(nodes[i], speed), remaining)
 		if (i > 0) remaining += edges[i - 1].lowerBoundTicks
 	}
-	return FieldLabels(costs)
+	return FieldLabels(costs, nodes)
 }

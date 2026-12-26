@@ -18,6 +18,8 @@ class SimpleMoveLibrary private constructor(val catalog: MovementCatalog) {
 	internal val stampPrograms by lazy(LazyThreadSafetyMode.PUBLICATION) { templates.map { it.stampProgram() } }
 	internal val stampLayout by lazy(LazyThreadSafetyMode.PUBLICATION) { StampLayout(this) }
 	internal val templatesWithoutBounces = templates.filter { it.movement != MovementId.BOUNCE }
+	internal val byOffset by lazy { templates.groupBy { Stance(it.dx, it.dy, it.dz) } }
+	internal val fixedReach = templatesWithoutBounces.maxOfOrNull { maxOf(abs(it.dx), abs(it.dz)) } ?: 0
 	private val bounceReach = templates.maxOfOrNull { if (it.bounceDrop == null) 0 else 2 * maxOf(abs(it.dx), abs(it.dz)) + 1 } ?: 0
 	private val bounceDepth = templates.maxOfOrNull { it.bounceDrop?.plus(2) ?: 0 } ?: 0
 	internal val groups = TemplateGroups(templates)

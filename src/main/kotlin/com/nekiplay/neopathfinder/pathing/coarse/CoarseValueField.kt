@@ -69,7 +69,10 @@ class CoarseValueField internal constructor(
 		val direct = labelOf(stance)
 		if (direct.isFinite()) return if (detours == null) direct else direct + detours.penalty(stance)
 		var best = Double.POSITIVE_INFINITY
-		for ((_, _, to, _, lowerBoundTicks) in guideProvider(stance)) {
+		// Sparse guides can discard more expensive destinations only while
+		// the route has no additional obstacle penalties.
+		val edges = if (detours == null) guideProvider(stance) else edgesFrom(stance)
+		for ((_, _, to, _, lowerBoundTicks) in edges) {
 			val neighbour = labelOf(to)
 			if (neighbour.isFinite()) best = minOf(best, lowerBoundTicks + neighbour + (detours?.penalty(to) ?: 0.0))
 		}

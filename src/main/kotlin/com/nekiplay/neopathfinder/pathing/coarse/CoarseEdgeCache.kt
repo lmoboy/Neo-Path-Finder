@@ -103,9 +103,8 @@ internal class CoarseEdgeCache(
 			if (shafts != null && DiveMovement.openWater(view, stance.x, stance.y, stance.z)) openWaterEdges(shafts, stance) else emptyList()
 		} else {
 			val slowdown = floorSlowdown(stance.x, stance.y, stance.z)
-			val stamped = stampedEdgesFrom(stance, labels).let { edges ->
-				if (slowdown == 1.0) edges else edges.map { it.copy(lowerBoundTicks = it.lowerBoundTicks * slowdown) }
-			}
+			val fixed = labels?.walk?.let { walkGuide(stance, it, slowdown) } ?: stampedEdgesFrom(stance, labels)
+			val stamped = if (slowdown == 1.0) fixed else fixed.map { it.copy(lowerBoundTicks = it.lowerBoundTicks * slowdown) }
 			val falling = falls
 			val dropped = falling?.from(stance)
 			val landed = if (falling == null || dropped.isNullOrEmpty()) stamped else stamped + dropped.map { falling.coarseEdge(stance, it) }
@@ -238,6 +237,34 @@ internal class CoarseEdgeCache(
 
 	private fun bounces(stance: Stance): Boolean =
 		bounceTemplates.isNotEmpty() && moves.bouncesAt(view, stance.x, stance.y, stance.z)
+
+	// Only the minimum cost matters for a one-hop guide. Bound fixed moves
+	// with their minimum cost before evaluating jumps and ledge sweeps.
+	private fun walkGuide(origin: Stance, walk: FieldLabels.WalkIndex, slowdown: Double): List<CoarseEdge> {
+		var best = Double.POSITIVE_INFINITY
+		var chosen: CoarseEdge? = null
+		walk.nearby(origin, moves.fixedReach) { target, remaining ->
+			if (remaining >= best) return@nearby
+			val offset = Stance(target.x - origin.x, target.y - origin.y, target.z - origin.z)
+			val group = moves.byOffset[offset] ?: return@nearby
+			for (template in group) {
+				if (template.movement == MovementId.BOUNCE || template.minimumTicks * slowdown + remaining >= best) continue
+				val edge = stamper.edge(template, origin) ?: continue
+				if (!fieldTarget(edge)) continue
+				val cost = edge.lowerBoundTicks * slowdown + remaining
+				if (cost < best) {
+					chosen = edge
+					best = cost
+				}
+			}
+		}
+		// Bounce pads and variable landing positions retain their own enumerators.
+		if (!bounces(origin)) return listOfNotNull(chosen)
+		val edges = ArrayList<CoarseEdge>()
+		chosen?.let(edges::add)
+		for (id in pads.departures(origin)) moves.templates[id].edge(view, origin)?.let(edges::add)
+		return edges
+	}
 
 	private fun stampedEdgesFrom(origin: Stance, labels: FieldLabels?): List<CoarseEdge> {
 		val departures = if (bounces(origin)) pads.departures(origin) else NO_TEMPLATES

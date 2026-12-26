@@ -153,7 +153,7 @@ internal fun restoreGuidance(
 	cancelled: () -> Boolean,
 ): CoarseRoutePlan? {
 	if (nodes.size !in 2..1025 || nodes.last() != goal || cancelled()) return null
-	val offsets = moves.templates.groupBy { Stance(it.dx, it.dy, it.dz) }
+	val offsets = moves.byOffset
 	val edges = arrayOfNulls<CoarseEdge>(nodes.size - 1)
 	val stopped = AtomicBoolean()
 

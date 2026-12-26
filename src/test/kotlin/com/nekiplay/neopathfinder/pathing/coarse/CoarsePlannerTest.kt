@@ -6,6 +6,7 @@ import com.nekiplay.neopathfinder.pathing.world.CoarseVoxel
 import com.nekiplay.neopathfinder.pathing.world.CoarseVoxelView
 import com.nekiplay.neopathfinder.pathing.world.CollisionClass
 import it.unimi.dsi.fastutil.longs.Long2DoubleOpenHashMap
+import net.minecraft.core.BlockPos
 import net.minecraft.world.phys.shapes.Shapes
 import net.minecraft.world.phys.shapes.VoxelShape
 import org.junit.Assert.*
@@ -54,6 +55,34 @@ class CoarsePlannerTest {
 		val exhaustive = CoarseValueField(view, moves, goal, north::label, all::edgesFrom, { 2L })
 		assertEquals(exhaustive.steps(origin, 16).map { it.to }, field.steps(origin, 16).map { it.to })
 		assertEquals(exhaustive.chain(origin, null, 6), field.chain(origin, null, 6))
+		assertEquals(all.edgesFrom(origin).map { it.template }, field.edgesFrom(origin).map { it.template })
+	}
+
+	@Test
+	fun indexedWalkGuidanceMatchesAllEdgesAcrossBoundariesAndDetours() {
+		val view = WarmFlatView()
+		val start = Stance(-20, 0, -20)
+		val goal = Stance(20, 0, 20)
+		val moves = CoarsePlanningState.libraryFor(SimpleMoveOptions())
+		val planner = CoarsePlanner(view, moves, start, goal)
+		val labels = requireNotNull(planner.straightWalk(start, 1) { false }).walkLabels()
+		val field = FieldEdges(view, moves).field(goal, labels, 1)
+		val all = CoarseEdgeCache(view, moves)
+		val expected = CoarseValueField(view, moves, goal, labels::label, all::edgesFrom, { 1L })
+		val origin = Stance(-1, 0, 0)
+		for (blocked in listOf(longArrayOf(), longArrayOf(BlockPos.asLong(0, 0, 0)), longArrayOf())) {
+			field.obstruct(blocked)
+			expected.obstruct(blocked)
+			for (x in listOf(-17, -9, -1, 0, 7, 15, 20)) {
+				val at = Stance(x, 0, x + 1)
+				assertTrue(expected.guide(at).isFinite())
+				for (speed in SpeedClass.entries) {
+					assertEquals(expected.guide(at, speed), field.guide(at, speed), 0.0)
+				}
+			}
+		}
+		assertEquals(expected.steps(origin, 16).map { it.to }, field.steps(origin, 16).map { it.to })
+		assertEquals(expected.chain(origin, null, 6), field.chain(origin, null, 6))
 		assertEquals(all.edgesFrom(origin).map { it.template }, field.edgesFrom(origin).map { it.template })
 	}
 
