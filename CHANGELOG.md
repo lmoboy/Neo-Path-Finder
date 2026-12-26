@@ -6,6 +6,7 @@ which are not part of this pathfinder-only build. They have been removed.
 ## Unreleased
 
 ### Build
+- Bump the mod version to 1.1.10 for uphill routing and replay recovery.
 - Bump the mod version to 1.1.9 for airborne replay and background graph updates.
 - Bump the mod version to 1.1.8 for faster route steering.
 - Bump the mod version to 1.1.7 for teleport recovery and bounce physics.
