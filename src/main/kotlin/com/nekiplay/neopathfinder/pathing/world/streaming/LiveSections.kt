@@ -80,7 +80,7 @@ internal class LiveSections(
 	private fun derive(key: Long): ImmutableSnapshotSection? {
 		val region = region(key)
 		val slot = SectionStore.slotOf(key)
-		repeat(DERIVE_ATTEMPTS) {
+		repeat(DERIVE_ATTEMPTS) { attempt ->
 			val epoch = region.epochs.get(slot)
 			val started = System.nanoTime()
 			val fresh = try {
@@ -89,6 +89,12 @@ internal class LiveSections(
 				if (failedDerivations.incrementAndGet() <= LOGGED_FAILURES) {
 					LOG.warn("Reading section ({}, {}, {}) failed; retrying", SectionPos.x(key), SectionPos.y(key), SectionPos.z(key), failure)
 				}
+				return@repeat
+			}
+			// A live snapshot can lose a race with a chunk copy after teleport.
+			// Retry once before caching a miss. Never wait for unreadable chunks.
+			if (fresh == null && attempt == 0 && source.isReadable(SectionPos.x(key), SectionPos.z(key))) {
+				failedDerivations.incrementAndGet()
 				return@repeat
 			}
 			val installed = synchronized(region) {

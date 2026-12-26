@@ -52,6 +52,7 @@ which are not part of this pathfinder-only build. They have been removed.
 - Keep up to 256 recent chunks in memory per terrain cache.
 
 ### Fixes
+- Keep empty obstacle updates and transient chunk reads from invalidating startup routes.
 - Recheck offset drops and jumps before discarding a saved route.
 - Reuse route guidance and simulate fresh inputs after speed or step height changes.
 - Avoid replanning for airborne rounding across a block boundary.

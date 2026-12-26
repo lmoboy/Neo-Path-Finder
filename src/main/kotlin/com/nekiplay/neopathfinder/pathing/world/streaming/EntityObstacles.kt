@@ -6,7 +6,7 @@ internal class EntityObstacles {
 	private val current = LongOpenHashSet()
 
 	@Volatile
-	var cells: LongArray = LongArray(0)
+	var cells: LongArray = TerrainSource.NO_CELLS
 		private set
 
 	operator fun contains(cell: Long): Boolean = current.contains(cell)
