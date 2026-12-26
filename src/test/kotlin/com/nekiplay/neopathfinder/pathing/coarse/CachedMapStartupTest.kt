@@ -75,28 +75,35 @@ class CachedMapStartupTest {
 					println("BENCH run=$run nodes=${frame.route.nodes.size} cost=${frame.route.lowerBoundTicks} routeMs=${elapsed()} ${world.terrainLedger()}")
 					for (profile in profiles) {
 						check(awaitStart() === frame)
-						val simulationStart = elapsed()
-						val initial = MovementSimulationState.synthetic(profile, Vec3(start.x + 0.5, start.y.toDouble(), start.z + 0.5), facing)
-						var published = false
-						CoarseFollower(service, world, world.snapshot, 0, frame).use { follower ->
-							walkHorizon(
-								frame.route, service.moves, initial, profile, world.snapshot,
-								MotionConstraints(jumpPenaltyTicks = 20.0, maxYawDegreesPerFrame = 40.0, sprintModes = listOf(false)),
-								publish = { path, _ ->
-									check(path.plan.frames.any { it.state.position.distanceToSqr(initial.position) > 0.01 })
-									println("BENCH speed=${profile.movementSpeed} certifiedMs=${elapsed()} simulationMs=${elapsed() - simulationStart} frames=${path.plan.frames.size}")
-									published = true
-								},
-								started = System.currentTimeMillis(), cancelled = { published || elapsed() > 8400 },
-								world = follower, field = follower.field, legs = follower, parallelism = 2,
-							)
-						}
-						check(published && elapsed() <= 8400) { "Certification exceeded the startup budget at speed ${profile.movementSpeed}" }
+						certify(service, world, frame, profile, Vec3(start.x + 0.5, start.y.toDouble(), start.z + 0.5), facing, ::elapsed)
 					}
 				}
 				world.close()
 			}
 		}
+	}
+
+	private fun certify(
+		service: CoarseService, world: PathingWorld, frame: CoarseService.Frame,
+		profile: PlayerPhysicsProfile, position: Vec3, facing: Rotation, elapsed: () -> Double,
+	) {
+		val simulationStart = elapsed()
+		val initial = MovementSimulationState.synthetic(profile, position, facing)
+		var published = false
+		CoarseFollower(service, world, world.snapshot, 0, frame).use { follower ->
+			walkHorizon(
+				frame.route, service.moves, initial, profile, world.snapshot,
+				MotionConstraints(jumpPenaltyTicks = 20.0, maxYawDegreesPerFrame = 40.0, sprintModes = listOf(false)),
+				publish = { path, _ ->
+					check(path.plan.frames.any { it.state.position.distanceToSqr(initial.position) > 0.01 })
+					println("BENCH speed=${profile.movementSpeed} jumpBoost=${profile.jumpBoostVelocityModifier} certifiedMs=${elapsed()} simulationMs=${elapsed() - simulationStart} frames=${path.plan.frames.size}")
+					published = true
+				},
+				started = System.currentTimeMillis(), cancelled = { published || elapsed() > 8400 },
+				world = follower, field = follower.field, legs = follower, parallelism = 2,
+			)
+		}
+		check(published && elapsed() <= 8400) { "Certification exceeded the startup budget at speed ${profile.movementSpeed}" }
 	}
 
 	@Test
@@ -185,6 +192,32 @@ class CachedMapStartupTest {
 					}
 				}.sorted()
 				println("BENCH learned=$learned n=20 medianMs=${(samples[9] + samples[10]) / 2} p95Ms=${samples[18]} maxMs=${samples.last()}")
+			}
+			// Inject the missing first lookup while the reverse graph stays blocked.
+			// Use the teleport position and rotation from the second command.
+			for (boost in listOf(0.0, 0.6)) {
+				val hints = NavigationCache(folder.root.toPath().resolve("late-$boost.bin"))
+				val release = java.util.concurrent.CountDownLatch(1)
+				val begin = System.nanoTime()
+				fun elapsed() = (System.nanoTime() - begin) / 1e6
+				val world = PathingWorld(bounds, CachedSource(cache, hints, -4), options.hazards)
+				val service = CoarseService(world, listOf(goal), {
+					hints.remember(saved)
+					release.await(10, java.util.concurrent.TimeUnit.SECONDS)
+					emptyList()
+				}, listOf(start), 250_000, startupOptions = options)
+				try {
+					service.start()
+					val frame = requireNotNull(service.awaitRoute(0, start, { elapsed() > 8400 }))
+					check(frame.route.nodes == saved)
+					println("BENCH blockedGraph jumpBoost=$boost routeMs=${elapsed()}")
+					val profile = PlayerPhysicsProfile(0.346256, 0.3, 0.08, 0.42, 1.2, boost, false, 0.6, 1.8)
+					certify(service, world, frame, profile, Vec3(-78.01, 200.0, -121.48), Rotation(147.49, 6.74), ::elapsed)
+				} finally {
+					service.close()
+					release.countDown()
+					world.close()
+				}
 			}
 		}
 	}
