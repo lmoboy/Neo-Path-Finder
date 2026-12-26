@@ -89,6 +89,7 @@ internal class CoarsePlanningState(
 			val built = libraryFor(options)
 			built.stampLayout
 			built.bounceIndex
+			built.byOffset
 		}
 
 		fun libraryFor(options: SimpleMoveOptions): SimpleMoveLibrary = synchronized(libraries) {

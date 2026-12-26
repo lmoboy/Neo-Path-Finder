@@ -67,11 +67,18 @@ object MoveLibraryPrewarm {
 			}
 		}
 		if (!planner.repair(maxExpansions = 4000).converged) return null
-		val route = planner.routePlan(snapshotRevision = 1L) ?: return null
+		// The first live search usually follows a revalidated route before
+		// graph repair finishes. Exercise that path on the synthetic floor.
+		val restored = if (warmApproach) {
+			val nodes = List(33) { Stance(0, 0, it) }
+			restoreGuidance(view, library, nodes, nodes.last(), 1L) { false }
+		} else null
+		val route = restored ?: planner.routePlan(snapshotRevision = 1L) ?: return null
+		val field = if (restored != null) FieldEdges(view, library).field(route.goal, route.walkLabels(), 1L) else planner.valueField()
 		val profile = PlayerPhysicsProfile(0.1, 0.3, 0.08, 0.42, 0.6, 0.0, false, 0.6, 1.8)
 		val initial = MovementSimulationState.synthetic(profile, Vec3(0.5, 0.0, 0.5), Rotation.ZERO)
 		return SearchLoop(
-			route, library.catalog, planner.valueField(), initial, profile, view,
+			route, library.catalog, field, initial, profile, view,
 			MotionConstraints(), config, onPublish, parallelism = parallelism,
 		).run()
 	}

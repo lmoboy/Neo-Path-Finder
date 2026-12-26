@@ -168,6 +168,7 @@ class CoarsePlannerTest {
 	@Test
 	fun warmupRunsTrajectorySearch() {
 		assertNotNull(MoveLibraryPrewarm.warmPlanner(SimpleMoveOptions()))
+		assertNotNull(MoveLibraryPrewarm.warmPlanner(SimpleMoveOptions(), warmApproach = true))
 	}
 
 	@Test
