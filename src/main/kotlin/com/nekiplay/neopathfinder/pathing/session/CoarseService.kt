@@ -4,6 +4,7 @@ import com.nekiplay.neopathfinder.pathing.actions.SimpleMoveOptions
 import com.lambda.Lambda
 import com.nekiplay.neopathfinder.pathing.coarse.approachRoute
 import com.nekiplay.neopathfinder.pathing.coarse.canWalkOntoRoute
+import com.nekiplay.neopathfinder.pathing.coarse.forwardRoute
 import com.nekiplay.neopathfinder.pathing.coarse.initialRoute
 import com.nekiplay.neopathfinder.pathing.coarse.restoreOrRepair
 import com.nekiplay.neopathfinder.pathing.coarse.ChunkCorridor
@@ -106,7 +107,7 @@ internal class CoarseService(
 
 	val legCount: Int get() = goals.size
 
-	val moves: SimpleMoveLibrary get() = legs.first().planner.moves
+	val moves: SimpleMoveLibrary get() = startupOptions?.let { CoarsePlanningState.libraryFor(it) } ?: legs.first().planner.moves
 
 	fun goal(leg: Int): Stance = lock.withLock { goals[leg] }
 
@@ -114,11 +115,10 @@ internal class CoarseService(
 		if (goals[leg] == goal) return@withLock
 		goals[leg] = goal
 		retargets[leg] = goal
+		frames[leg] = null
 		failures[leg] = null
 		published.signalAll()
 	}
-
-	fun planner(leg: Int): CoarsePlanner = legs[leg].planner
 
 	fun start() {
 		Thread(::run, "NeoPathfinder-PathPlanner-coarse").apply {
@@ -189,24 +189,78 @@ internal class CoarseService(
 		return frame
 	}
 
-	fun awaitRoute(leg: Int, start: Stance, cancelled: () -> Boolean, requireSettled: Boolean = false, arrives: (Stance) -> Boolean = { it == goals[leg] }): Frame? {
-		val goal = goals[leg]
-		val waitUntil = System.nanoTime() + FULL_ROUTE_WAIT_MILLIS * 1_000_000L
+	fun awaitRoute(leg: Int, start: Stance, cancelled: () -> Boolean, requireSettled: Boolean = false, arrives: (Stance) -> Boolean = { it == goal(leg) }): Frame? {
+		val began = System.nanoTime()
+		val waitUntil = began + FULL_ROUTE_WAIT_MILLIS * 1_000_000L
 		var frame: Frame? = null
 		var hopelessSince = 0L
+		var target = goal(leg)
+		var retryAt = if (frame(leg)?.start?.let { it != start } == true) began else began + RETRY_DELAY_NANOS
+		var retries = 0
 		while (!cancelled() && !closed) {
 			follow(leg, start, SpeedClass.STOPPED)
-			val next = awaitFrame(leg, ROUTE_POLL_MILLIS) { it.start == start && it !== frame && (!requireSettled || !it.provisional) }
+			if (goal(leg) != target) {
+				target = goal(leg)
+				retries = 0
+				retryAt = System.nanoTime()
+				frame = null
+				hopelessSince = 0L
+			}
+			if (!requireSettled && frame == null && startupOptions != null && world != null &&
+				retries < 2 && System.nanoTime() >= retryAt && !hopeless(leg, start)
+			) {
+				retryGuidance(world, leg, start, target, cancelled)
+				retries++
+				retryAt = System.nanoTime() + RETRY_DELAY_NANOS
+			}
+			val next = awaitFrame(leg, ROUTE_POLL_MILLIS) {
+				it.start == start && it.goal == target && it !== frame && (!requireSettled || !it.provisional)
+			}
+			if (cancelled() || closed) return null
+			if (target != goal(leg)) continue
 			if (next != null) {
 				frame = next
-				if (arrives(next.route.goal) || !awaitsGoalChunk(goal)) return next
+				if (arrives(next.route.goal) || !awaitsGoalChunk(target)) return next
 			} else if (frame == null && hopeless(leg, start)) {
 				if (hopelessSince == 0L) hopelessSince = System.nanoTime()
 				else if (System.nanoTime() - hopelessSince > HOPELESS_MILLIS * 1_000_000L) return null
 			} else hopelessSince = 0L
 			if (frame != null && (!learning(leg) || System.nanoTime() > waitUntil)) return frame
 		}
-		return frame
+		return null
+	}
+
+	// Run on the waiting job. It must never acquire the graph build lock or touch D* state.
+	private fun retryGuidance(source: PathingWorld, leg: Int, start: Stance, goal: Stance, cancelled: () -> Boolean) {
+		val previous = frame(leg)
+		if (previous?.start == start) return
+		val began = System.nanoTime()
+		val version = source.revision
+		val journal = source.snapshot.journal?.version
+		val obstacles = source.obstacleCells
+		fun obsolete() = closed || cancelled() || source.revision != version ||
+			source.snapshot.journal?.version != journal || source.obstacleCells !== obstacles ||
+			lock.withLock { goals[leg] != goal || frames[leg] !== previous || failures[leg]?.start == start ||
+				request?.leg != leg || request?.stance != start }
+		fun stop() = obsolete() || System.nanoTime() - began >= RETRY_BUDGET_NANOS
+		val library = moves
+		val saved = restoreSaved(source, library, start, goal, ::stop)
+		val route = saved ?: if (elevated(start, goal))
+			approachRoute(source.snapshot, library, start, goal, version, ::stop)
+		else forwardRoute(source.snapshot, library, start, goal, version, cancelled = ::stop)
+		val labels = route?.walkLabels()
+		val result = when {
+			obsolete() -> "superseded or terrain changed"
+			stop() -> "timeout"
+			route == null || labels == null -> "no guidance"
+			offer(leg, start, goal, route, labels, 0, provisional = true, valid = { !obsolete() }) == null -> "superseded"
+			saved != null -> "restored"
+			else -> {
+				source.navigation?.remember(route.nodes)
+				"computed"
+			}
+		}
+		LOG.info("Guidance retry {} -> {} after {} ms: {}", start, goal, (System.nanoTime() - began) / 1e6, result)
 	}
 
 	private fun awaitsGoalChunk(goal: Stance): Boolean {
@@ -276,7 +330,7 @@ internal class CoarseService(
 			} ?: return
 		} else return
 		if (!closed && goal == goal(0) && source.revision == route.snapshotRevision) {
-			offer(0, Frame(++sequence, start, goal, route, route.walkLabels(), 0, System.nanoTime(), provisional = true))
+			offer(0, start, goal, route, route.walkLabels(), 0, provisional = true) ?: return
 			if (restored == null) source.navigation?.remember(route.nodes)
 			LOG.info("Approach restored={} started after {} ms and took {} ms with {}", restored != null, (began - requestedNanos) / 1e6, (System.nanoTime() - began) / 1e6, source.terrainLedger())
 		}
@@ -477,35 +531,37 @@ internal class CoarseService(
 
 	private fun publish(leg: Int, start: Stance, route: CoarseRoutePlan, timings: PhaseTimings, initial: FieldLabels? = null) {
 		val planner = legs[leg].planner
-		val frame = Frame(
-			sequence = ++sequence,
-			start = start,
-			goal = legs[leg].goal,
-			route = route,
-			labels = initial ?: timings.measure("labels") {
-				val body = lock.withLock { request }?.takeIf { it.leg == leg }?.stance ?: start
-				planner.labels(listOf(start, body), route.nodes, LABEL_RADIUS_BLOCKS, ROUTE_LABEL_BAND_BLOCKS, LABEL_HEIGHT_BLOCKS)
-			},
-			anchorCount = planner.anchorCount,
-			publishedNanos = System.nanoTime(),
-			provisional = initial != null,
-		)
-		offer(leg, frame)
+		val labels = initial ?: timings.measure("labels") {
+			val body = lock.withLock { request }?.takeIf { it.leg == leg }?.stance ?: start
+			planner.labels(listOf(start, body), route.nodes, LABEL_RADIUS_BLOCKS, ROUTE_LABEL_BAND_BLOCKS, LABEL_HEIGHT_BLOCKS)
+		}
+		val frame = offer(leg, start, legs[leg].goal, route, labels, planner.anchorCount, initial != null) ?: return
+		startRecoveries[leg] = 0
 		PlanningDebugChannel.refreshGraph(planner, Vec3(start.x + 0.5, start.y.toDouble(), start.z + 0.5))
 		PlanningDebugChannel.publishCoarse(PlanningDebugChannel.CoarseSample(frame.sequence, planner.graphSize, frame.anchorCount, timings.elapsedMillis))
 	}
 
-	private fun offer(leg: Int, frame: Frame) {
-		lock.withLock {
-			frames[leg] = frame
+	private fun offer(
+		leg: Int, start: Stance, goal: Stance, route: CoarseRoutePlan, labels: FieldLabels,
+		anchorCount: Int, provisional: Boolean, valid: () -> Boolean = { true },
+	): Frame? {
+		val frame = lock.withLock {
+			if (closed || goal != goals[leg] || !valid()) return null
+			val current = frames[leg]
+			if (provisional && current?.start == start) return null
+			val wanted = request?.takeIf { it.leg == leg }?.stance
+			if (wanted != null && start != wanted && current?.start == wanted) return null
+			val next = Frame(++sequence, start, goal, route, labels, anchorCount, System.nanoTime(), provisional)
+			frames[leg] = next
 			failures[leg] = null
-			startRecoveries[leg] = 0
 			published.signalAll()
+			next
 		}
 		if (frame.sequence == 1L && frame.route.goal == frame.goal) {
 			LOG.info("First complete coarse leg {} -> {} in {} ms ({} nodes, provisional={})",
 				frame.start, frame.route.goal, (frame.publishedNanos - requestedNanos) / 1e6, frame.route.nodes.size, frame.provisional)
 		}
+		return frame
 	}
 
 	private fun fail(leg: Int, start: Stance, reason: String) = lock.withLock {
@@ -517,6 +573,8 @@ internal class CoarseService(
 		fun elevated(start: Stance, goal: Stance): Boolean =
 			goal.y > start.y && maxOf(abs(goal.x - start.x), abs(goal.z - start.z)) in 16..128
 
+		const val RETRY_DELAY_NANOS = 400_000_000L
+		const val RETRY_BUDGET_NANOS = 1_000_000_000L
 		const val RESTORE_BUDGET_NANOS = 500_000_000L
 		const val APPROACH_BUDGET_NANOS = 150_000_000L
 		const val FORWARD_BUDGET_NANOS = 3_500_000_000L

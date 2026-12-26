@@ -1,6 +1,5 @@
 package com.nekiplay.neopathfinder.pathing.session
 
-import com.nekiplay.neopathfinder.pathing.coarse.CoarsePlanner
 import com.nekiplay.neopathfinder.pathing.coarse.CoarsePlanningState
 import com.nekiplay.neopathfinder.pathing.coarse.SharedEdges
 import com.nekiplay.neopathfinder.pathing.core.Stance
@@ -118,8 +117,6 @@ internal class PlanningJourney private constructor(
 				origin.waypoints.takeLast(preparation.waypoints.size) == preparation.waypoints
 
 	fun firstLegFor(preparation: PlanningPreparation): Int = goals.size - (preparation.waypoints.size + 1)
-
-	fun planner(leg: Int): CoarsePlanner = coarse.planner(leg)
 
 	companion object {
 		private const val PREWARM_MARGIN_X = 16

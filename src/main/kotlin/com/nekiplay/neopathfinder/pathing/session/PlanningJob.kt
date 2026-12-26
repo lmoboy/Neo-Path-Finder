@@ -168,7 +168,7 @@ internal class PlanningJob(
 			val pacing = VirtualPacing(micros)
 			outcome = CoarseFollower(coarse, world, snapshot, leg, frame, preparation.initial.air, preparation.profile.canDrown, keepsWalkedFrames = true).use { follower ->
 				walkHorizon(
-					follower.route, journey.planner(leg), preparation.initial, preparation.profile, snapshot, preparation.seedConfig, pacing,
+					follower.route, coarse.moves, preparation.initial, preparation.profile, snapshot, preparation.seedConfig, pacing,
 					publish = { path, _ -> pacing.offer(path) },
 					started = preparation.startedMillis,
 					searchConfig = preparation.searchConfig,
@@ -211,7 +211,7 @@ internal class PlanningJob(
 	private fun improve(spine: PublishedPath, legs: List<PlanLeg>, began: Long, live: Boolean): PathPlanResult {
 		val label = if (live) "Live improver" else "Rehearsal improver"
 		val refiner = PlanRefiner(
-			journey.planner(leg).moves.catalog, legs, preparation.initial, preparation.profile, snapshot, preparation.seedConfig,
+			coarse.moves.catalog, legs, preparation.initial, preparation.profile, snapshot, preparation.seedConfig,
 			preparation.improverThreads, cancelled,
 		)
 		try {
@@ -302,7 +302,7 @@ internal class PlanningJob(
 		val gcStart = gcMillis()
 		val startedNanos = System.nanoTime()
 		return walkHorizon(
-			follower.route, journey.planner(leg), preparation.initial, preparation.profile, snapshot, preparation.seedConfig, execution,
+			follower.route, coarse.moves, preparation.initial, preparation.profile, snapshot, preparation.seedConfig, execution,
 			publish = { path, running ->
 				publications++
 				publish(path, running)

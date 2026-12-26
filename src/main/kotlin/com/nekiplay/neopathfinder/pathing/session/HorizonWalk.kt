@@ -1,7 +1,7 @@
 package com.nekiplay.neopathfinder.pathing.session
 
 import com.nekiplay.neopathfinder.pathing.actions.MotionConstraints
-import com.nekiplay.neopathfinder.pathing.coarse.CoarsePlanner
+import com.nekiplay.neopathfinder.pathing.coarse.SimpleMoveLibrary
 import com.nekiplay.neopathfinder.pathing.coarse.CoarseRoutePlan
 import com.nekiplay.neopathfinder.pathing.coarse.ValueField
 import com.nekiplay.neopathfinder.pathing.core.Stance
@@ -24,7 +24,7 @@ import com.nekiplay.neopathfinder.pathing.world.snapshot.SnapshotSimulationEnvir
 
 internal fun walkHorizon(
 	route: CoarseRoutePlan,
-	planner: CoarsePlanner,
+	moves: SimpleMoveLibrary,
 	initial: MovementSimulationState,
 	profile: PlayerPhysicsProfile,
 	snapshot: SnapshotSimulationEnvironment,
@@ -37,7 +37,7 @@ internal fun walkHorizon(
 	clock: SearchClock = SystemSearchClock(),
 	cancelled: () -> Boolean = { false },
 	finalGoal: Stance = route.goal,
-	field: ValueField = planner.valueField(),
+	field: ValueField,
 	probe: SearchProbe = SearchProbe.NONE,
 	onConcluded: ((SearchStats) -> Unit)? = null,
 	parallelism: Int = 1,
@@ -65,7 +65,7 @@ internal fun walkHorizon(
 	}
 
 	val result = SearchLoop(
-		route, planner.moves.catalog, field, initial, profile, snapshot, seedConfig, searchConfig,
+		route, moves.catalog, field, initial, profile, snapshot, seedConfig, searchConfig,
 		onPublish = { step, arrives ->
 			if (!cancelled()) {
 				publish(stamp(step, partial = !arrives, sequence = published + 1), published > 0)

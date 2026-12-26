@@ -80,7 +80,7 @@ class CachedMapStartupTest {
 						var published = false
 						CoarseFollower(service, world, world.snapshot, 0, frame).use { follower ->
 							walkHorizon(
-								frame.route, leg.planner, initial, profile, world.snapshot,
+								frame.route, service.moves, initial, profile, world.snapshot,
 								MotionConstraints(jumpPenaltyTicks = 20.0, maxYawDegreesPerFrame = 40.0, sprintModes = listOf(false)),
 								publish = { path, _ ->
 									check(path.plan.frames.any { it.state.position.distanceToSqr(initial.position) > 0.01 })
