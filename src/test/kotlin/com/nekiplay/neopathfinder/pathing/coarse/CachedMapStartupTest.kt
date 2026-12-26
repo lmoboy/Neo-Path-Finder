@@ -146,14 +146,25 @@ class CachedMapStartupTest {
 	}
 
 	@Test
-	fun changedLobbyStartWithoutHints() {
+	fun changedLobbyStartWithoutHints() = offlineStartup(Stance(-33, 202, -103), saved = false)
+
+	@Test
+	fun savedLobbyStart() = offlineStartup(Stance(-74, 200, -121), saved = true)
+
+	private fun offlineStartup(start: Stance, saved: Boolean) {
 		val source = System.getenv("NEOPATH_OFFLINE_CHUNKS")?.let(::File)
 		assumeTrue("Requires the offline lobby chunks", source?.isDirectory == true)
 		SharedConstants.tryDetectVersion()
 		Bootstrap.bootStrap()
 		check(source!!.copyRecursively(folder.root.resolve("chunks")))
-		val start = Stance(-33, 202, -103)
 		val goal = Stance(-98, 142, 111)
+		val expected = if (saved) {
+			val navigation = source.parentFile.resolve("navigation.bin")
+			assumeTrue("Requires recorded lobby routes", navigation.isFile)
+			val route = NavigationCache(navigation.copyTo(folder.root.resolve("navigation.bin")).toPath()).find(start, goal, approach = true)
+			assumeTrue("Requires a saved route from $start", route != null)
+			route
+		} else null
 		val bounds = SimulationSnapshotBounds(-256, -64, -320, 191, 319, 271)
 		val options = SimpleMoveOptions(
 			jumpPenaltyTicks = 20.0, maxWalkOffDepth = SimpleMoveOptions.FULL_WALK_OFF_DEPTH,
@@ -161,9 +172,10 @@ class CachedMapStartupTest {
 		)
 		CoarsePlanningState.prewarm(options)
 		TerrainDiskCache(folder.root.toPath(), -4, 24, 4903).use { cache ->
+			val navigation = if (saved) cache.navigation else null
 			val begin = System.nanoTime()
 			fun elapsed() = (System.nanoTime() - begin) / 1e6
-			val world = PathingWorld(bounds, CachedSource(cache, minSectionY = -4), options.hazards)
+			val world = PathingWorld(bounds, CachedSource(cache, navigation, minSectionY = -4), options.hazards)
 			try {
 				CoarseService(world, listOf(goal), {
 					listOf(CoarsePlanningState(world.snapshot, options, start, goal))
@@ -171,9 +183,11 @@ class CachedMapStartupTest {
 					service.start()
 					val frame = requireNotNull(service.awaitRoute(0, start, { elapsed() > 8400 }))
 					check(frame.route.nodes.first() == start && frame.route.goal == goal)
-					println("BENCH changedStart nodes=${frame.route.nodes.size} routeMs=${elapsed()}")
+					val name = if (saved) "savedStart" else "changedStart"
+					println("BENCH $name nodes=${frame.route.nodes.size} routeMs=${elapsed()}")
 					val profile = PlayerPhysicsProfile(0.346256, 0.3, 0.08, 0.42, 1.2, 0.6, false, 0.6, 1.8)
-					certify(service, world, frame, profile, Vec3(-32.5, 202.0, -102.5), Rotation.ZERO, ::elapsed)
+					certify(service, world, frame, profile, Vec3(start.x + 0.5, start.y.toDouble(), start.z + 0.5), Rotation.ZERO, ::elapsed)
+					if (saved) check(frame.route.nodes == expected)
 				}
 			} finally {
 				world.close()
