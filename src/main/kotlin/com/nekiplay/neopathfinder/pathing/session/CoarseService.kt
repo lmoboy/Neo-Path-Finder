@@ -6,6 +6,7 @@ import com.nekiplay.neopathfinder.pathing.coarse.approachRoute
 import com.nekiplay.neopathfinder.pathing.coarse.canWalkOntoRoute
 import com.nekiplay.neopathfinder.pathing.coarse.forwardRoute
 import com.nekiplay.neopathfinder.pathing.coarse.initialRoute
+import com.nekiplay.neopathfinder.pathing.coarse.restoreKnownPrefix
 import com.nekiplay.neopathfinder.pathing.coarse.restoreOrRepair
 import com.nekiplay.neopathfinder.pathing.coarse.ChunkCorridor
 import com.nekiplay.neopathfinder.pathing.coarse.ChunkRoutes
@@ -233,7 +234,7 @@ internal class CoarseService(
 			if (target != goal(leg)) continue
 			if (next != null) {
 				frame = next
-				if (arrives(next.route.goal) || !awaitsGoalChunk(target)) return next
+				if (arrives(next.route.goal) || next.provisional || !awaitsGoalChunk(target)) return next
 			} else if (frame == null && hopeless(leg, start)) {
 				if (hopelessSince == 0L) hopelessSince = System.nanoTime()
 				else if (System.nanoTime() - hopelessSince > HOPELESS_MILLIS * 1_000_000L) return null
@@ -257,7 +258,7 @@ internal class CoarseService(
 				request?.leg != leg || request?.stance != start }
 		fun stop() = obsolete() || System.nanoTime() - began >= RETRY_BUDGET_NANOS
 		val library = moves
-		val saved = restoreSaved(source, library, start, goal, ::stop)
+		val saved = restoreSaved(source, library, start, goal, allowPrefix = legCount == 1 && expandsField, cancelled = ::stop)
 		if (saved == null && (savedOnly || stop())) return
 		val route = saved ?: if (elevated(start, goal))
 			approachRoute(source.snapshot, library, start, goal, version, ::stop)
@@ -268,6 +269,7 @@ internal class CoarseService(
 			stop() -> "timeout"
 			route == null || labels == null -> "no guidance"
 			offer(leg, start, goal, route, labels, 0, provisional = true, valid = { !obsolete() }) == null -> "superseded"
+			route.goal != goal -> "verified prefix of ${route.nodes.size} nodes to ${route.goal}"
 			saved != null -> "restored"
 			else -> {
 				source.navigation?.remember(route.nodes)
@@ -275,6 +277,28 @@ internal class CoarseService(
 			}
 		}
 		LOG.info("Guidance retry {} -> {} after {} ms: {}", start, goal, (System.nanoTime() - began) / 1e6, result)
+	}
+
+	// The simulation can exhaust its prefix before D* finishes. Use its
+	// wait time to check the original route once the destination streams in.
+	fun extendPrefix(leg: Int, prefix: Frame): Boolean {
+		val source = world ?: return false
+		val goal = prefix.goal
+		if (!prefix.provisional || prefix.route.goal == goal || !source.snapshot.isKnown(goal.x, goal.y, goal.z)) return false
+		val version = source.revision
+		val journal = source.snapshot.journal?.version
+		val obstacles = source.obstacleCells
+		val deadline = System.nanoTime() + APPROACH_BUDGET_NANOS
+		fun obsolete() = closed || System.nanoTime() >= deadline || source.revision != version ||
+			source.snapshot.journal?.version != journal || source.obstacleCells !== obstacles ||
+			lock.withLock { frames[leg] !== prefix || goals[leg] != goal || failures[leg] != null }
+		if (obsolete()) return false
+		val route = restoreSaved(source, moves, prefix.start, goal, cancelled = ::obsolete) ?: return false
+		val original = prefix.route.nodes
+		if (route.nodes.size <= original.size || route.nodes.subList(0, original.size) != original) return false
+		offer(leg, prefix.start, goal, route, route.walkLabels(), 0, provisional = true, valid = { !obsolete() }) ?: return false
+		LOG.info("Extended saved route from {} to {} nodes for {}", original.size, route.nodes.size, goal)
+		return true
 	}
 
 	private fun awaitsGoalChunk(goal: Stance): Boolean {
@@ -296,7 +320,8 @@ internal class CoarseService(
 	private fun hopeless(leg: Int, start: Stance): Boolean = lock.withLock { failures[leg]?.start == start }
 
 	private fun restoreSaved(
-		source: PathingWorld, library: SimpleMoveLibrary, start: Stance, goal: Stance, cancelled: () -> Boolean,
+		source: PathingWorld, library: SimpleMoveLibrary, start: Stance, goal: Stance,
+		allowPrefix: Boolean = false, cancelled: () -> Boolean,
 	): CoarseRoutePlan? {
 		val navigation = source.navigation ?: return null
 		val began = System.nanoTime()
@@ -311,9 +336,12 @@ internal class CoarseService(
 		val journal = source.snapshot.journal?.version
 		val obstacles = source.obstacleCells
 		fun changed() = source.snapshot.journal?.version != journal || source.obstacleCells !== obstacles
-		val route = restoreOrRepair(source.snapshot, library, nodes, goal, version,
-			report = { LOG.info("Saved route {} -> {}: {}", start, goal, it) },
-		) { cancelled() || System.nanoTime() >= deadline || changed() }
+		fun stop() = cancelled() || System.nanoTime() >= deadline || changed()
+		val route = if (allowPrefix && source.snapshot.isUnknown(goal.x, goal.y, goal.z)) {
+			restoreKnownPrefix(source.snapshot, library, nodes, version, ::stop)
+		} else restoreOrRepair(source.snapshot, library, nodes, goal, version,
+			report = { LOG.info("Saved route {} -> {}: {}", start, goal, it) }, cancelled = ::stop,
+		)
 		val reason = when {
 			cancelled() -> "cancelled"
 			source.obstacleCells !== obstacles -> "obstacles changed"
@@ -522,7 +550,7 @@ internal class CoarseService(
 			return fail(leg, start, "coarse search did not converge within $expansionBudget expansions$stall")
 		}
 		val route = if (repair.provenUnreachable) null else {
-			val framed = lock.withLock { frames[leg] } != null
+			val framed = lock.withLock { frames[leg]?.let { !it.provisional || it.route.goal == goal } == true }
 			if (expandsField && framed && !backlogs[leg]) timings.measure("field") { planner.expandSearchField(cancelled = ::obsolete) }
 			if (!framed) dirty[leg] = true
 			timings.measure("route") { state.routePlan(revision, ::obsolete, expansionBudget) }
@@ -576,7 +604,7 @@ internal class CoarseService(
 		val frame = lock.withLock {
 			if (closed || goal != goals[leg] || !valid()) return null
 			val current = frames[leg]
-			if (provisional && current?.start == start) return null
+			if (provisional && current?.start == start && (!current.provisional || current.route.goal == goal || route.goal != goal)) return null
 			val wanted = request?.takeIf { it.leg == leg }?.stance
 			if (wanted != null && start != wanted && current?.start == wanted) return null
 			val next = Frame(++sequence, start, goal, route, labels, anchorCount, System.nanoTime(), provisional)

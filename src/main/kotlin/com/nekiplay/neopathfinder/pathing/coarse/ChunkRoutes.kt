@@ -5,6 +5,8 @@ import com.nekiplay.neopathfinder.pathing.actions.MotionTemplate
 import com.nekiplay.neopathfinder.pathing.core.MovementId
 import com.nekiplay.neopathfinder.pathing.core.Stance
 import com.nekiplay.neopathfinder.pathing.world.CoarseVoxelView
+import com.nekiplay.neopathfinder.pathing.world.Medium
+import com.nekiplay.neopathfinder.pathing.world.canStandAt
 import com.nekiplay.neopathfinder.pathing.core.PathingChunk
 import java.util.PriorityQueue
 import java.util.concurrent.ExecutionException
@@ -94,6 +96,27 @@ internal class ChunkRoutes(private val planner: CoarsePlanner) {
 		val GROUND = setOf(MovementId.WALK, MovementId.STEP_UP, MovementId.WALK_OFF, MovementId.CLIMB)
 		val DIRECTIONS = listOf(1 to 0, -1 to 0, 0 to 1, 0 to -1, 0 to 0)
 	}
+}
+
+// Keep several steps between the provisional stop and the first unknown
+// section. A short approach is unlikely to expose additional chunks.
+private const val PREFIX_MARGIN = 4
+private const val MIN_PREFIX_STEPS = 24
+
+internal fun restoreKnownPrefix(
+	view: CoarseVoxelView, moves: SimpleMoveLibrary, nodes: List<Stance>, revision: Long, cancelled: () -> Boolean,
+): CoarseRoutePlan? {
+	val missing = nodes.indexOfFirst { !view.isKnown(it.x, it.y, it.z) }
+	if (missing !in 1 until nodes.lastIndex) return null
+	for (i in missing - PREFIX_MARGIN downTo MIN_PREFIX_STEPS) {
+		if (cancelled()) return null
+		val stop = nodes[i]
+		if (view.medium(stop.x, stop.y, stop.z) != Medium.AIR || !view.canStandAt(stop.x, stop.y, stop.z)) continue
+		// Parallel full-route validation can fail out of order. Always
+		// validate every edge again, including earlier chunks.
+		return restoreGuidance(view, moves, nodes.take(i + 1), stop, revision, parallel = true, cancelled = cancelled)
+	}
+	return null
 }
 
 internal data class RejectedTransition(val index: Int, val reason: String)

@@ -40,6 +40,7 @@ internal class CoarseFollower(
 	private var abandoned = false
 	private var adopted = 0
 	private var syncNanos = 0L
+	private var nextExtension = 0L
 
 	private class Breath(val goal: Stance, val route: CoarseRoutePlan, val field: CoarseValueField)
 
@@ -93,6 +94,10 @@ internal class CoarseFollower(
 
 	override fun await(timeoutMillis: Long): Boolean {
 		val world = world ?: return false
+		if (frame.provisional && frame.route.goal != frame.goal && System.nanoTime() >= nextExtension) {
+			nextExtension = System.nanoTime() + CoarseService.RETRY_DELAY_NANOS
+			if (coarse.extendPrefix(leg, frame)) return true
+		}
 		val since = world.revision
 		val deadline = System.nanoTime() + timeoutMillis * 1_000_000L
 		while (coarse.frame(leg) === frame) {

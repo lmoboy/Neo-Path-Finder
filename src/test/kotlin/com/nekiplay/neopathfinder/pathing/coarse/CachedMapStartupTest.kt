@@ -95,6 +95,7 @@ class CachedMapStartupTest {
 				frame.route, service.moves, initial, profile, world.snapshot,
 				MotionConstraints(jumpPenaltyTicks = 20.0, maxYawDegreesPerFrame = 40.0, sprintModes = listOf(false)),
 				publish = { path, _ ->
+					if (frame.route.goal != frame.goal) check(path.partial && path.finalGoal == frame.goal)
 					check(path.plan.frames.any { it.state.position.distanceToSqr(initial.position) > 0.01 })
 					println("BENCH speed=${profile.movementSpeed} jumpBoost=${profile.jumpBoostVelocityModifier} certifiedMs=${elapsed()} simulationMs=${elapsed() - simulationStart} frames=${path.plan.frames.size}")
 					published = true
@@ -192,6 +193,49 @@ class CachedMapStartupTest {
 					}
 				}.sorted()
 				println("BENCH learned=$learned n=20 medianMs=${(samples[9] + samples[10]) / 2} p95Ms=${samples[18]} maxMs=${samples.last()}")
+			}
+			// Hide the section of the route that failed on both 1.1.6 retries.
+			// The requested goal is outside the visible terrain. A verified
+			// prefix can start movement, but must never signal arrival.
+			val cached = CachedSource(cache, cache.navigation, -4)
+			val visible = java.util.concurrent.atomic.AtomicBoolean()
+			val limited = object : TerrainSource by cached {
+				override fun isReadable(chunkX: Int, chunkZ: Int) = (visible.get() || chunkZ < 3) && cached.isReadable(chunkX, chunkZ)
+				override fun mayLoad(chunkX: Int, chunkZ: Int) = true
+				override fun derive(sectionKey: Long, table: BlockPhysicsTable) =
+					if (visible.get() || SectionPos.z(sectionKey) < 3) cached.derive(sectionKey, table) else null
+			}
+			val partialWorld = PathingWorld(bounds, limited, options.hazards)
+			val unblock = java.util.concurrent.CountDownLatch(1)
+			val partialService = CoarseService(partialWorld, listOf(goal), {
+				unblock.await(10, java.util.concurrent.TimeUnit.SECONDS)
+				emptyList()
+			}, listOf(start), 250_000, startupOptions = options)
+			try {
+				val begin = System.nanoTime()
+				fun elapsed() = (System.nanoTime() - begin) / 1e6
+				partialService.start()
+				val prefix = requireNotNull(partialService.awaitRoute(0, start, { elapsed() > 2500 }))
+				check(prefix.provisional && prefix.goal == goal && prefix.route.goal != goal)
+				check(prefix.route.nodes.size in 24 until saved.size)
+				check(prefix.route.nodes == saved.take(prefix.route.nodes.size) && prefix.route.nodes.all { it.z < 48 })
+				check(cache.navigation.find(start, goal) == saved)
+				println("BENCH missingTerrain nodes=${prefix.route.nodes.size} routeMs=${elapsed()}")
+				val profile = PlayerPhysicsProfile(0.346256, 0.3, 0.08, 0.42, 1.2, 0.6, false, 0.6, 1.8)
+				certify(partialService, partialWorld, prefix, profile, Vec3(-78.01, 200.0, -121.48), Rotation(147.49, 6.74), ::elapsed)
+				CoarseFollower(partialService, partialWorld, partialWorld.snapshot, 0, prefix).use { follower ->
+					visible.set(true)
+					for (chunk in saved.filter { it.z >= 48 }.map { it.x shr 4 to (it.z shr 4) }.distinct()) {
+						partialWorld.onChunkLoaded(chunk.first, chunk.second)
+					}
+					check(follower.await(50))
+					val complete = requireNotNull(partialService.frame(0))
+					check(complete.route.nodes == saved && complete.goal == goal && complete.sequence > prefix.sequence)
+				}
+			} finally {
+				partialService.close()
+				unblock.countDown()
+				partialWorld.close()
 			}
 			// Inject the missing first lookup while the reverse graph stays blocked.
 			// Use the teleport position and rotation from the second command.
