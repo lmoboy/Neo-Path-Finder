@@ -8,6 +8,12 @@ class FieldLabels internal constructor(private val labels: Long2DoubleOpenHashMa
 
 	fun maps(stance: Stance): Boolean = label(stance, SpeedClass.STOPPED).isFinite() || label(stance, SpeedClass.MOVING).isFinite()
 
+	internal fun maps(x: Int, y: Int, z: Int): Boolean {
+		if (y !in PackedStance.Y_RANGE || x !in PackedStance.XZ_RANGE || z !in PackedStance.XZ_RANGE) return false
+		val key = PackedStance.pack(x, y, z, SpeedClass.STOPPED)
+		return labels.get(key).isFinite() || labels.get(PackedStance.withSpeed(key, SpeedClass.MOVING)).isFinite()
+	}
+
 	companion object {
 		fun union(all: List<FieldLabels>): FieldLabels {
 			if (all.size == 1) return all.first()

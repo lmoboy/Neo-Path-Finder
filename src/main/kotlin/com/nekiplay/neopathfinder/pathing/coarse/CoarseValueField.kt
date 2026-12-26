@@ -9,14 +9,24 @@ import com.nekiplay.neopathfinder.pathing.core.headingAlignment
 import com.nekiplay.neopathfinder.pathing.world.CoarseVoxelView
 import kotlin.math.floor
 
-class CoarseValueField(
+class CoarseValueField internal constructor(
 	override val view: CoarseVoxelView,
 	private val moves: SimpleMoveLibrary,
 	val goal: Stance,
 	private val labelAt: (Stance, SpeedClass) -> Double,
 	private val edgeProvider: (Stance) -> List<CoarseEdge>,
 	private val labelRevision: () -> Long,
+	private val guideProvider: (Stance) -> List<CoarseEdge>,
 ) : ValueField {
+	constructor(
+		view: CoarseVoxelView,
+		moves: SimpleMoveLibrary,
+		goal: Stance,
+		labelAt: (Stance, SpeedClass) -> Double,
+		edgeProvider: (Stance) -> List<CoarseEdge>,
+		labelRevision: () -> Long,
+	) : this(view, moves, goal, labelAt, edgeProvider, labelRevision, edgeProvider)
+
 	private val chains = HashMap<ChainKey, List<Stance>>()
 	private var chainsRevision = labelRevision()
 
@@ -59,7 +69,7 @@ class CoarseValueField(
 		val direct = labelOf(stance)
 		if (direct.isFinite()) return if (detours == null) direct else direct + detours.penalty(stance)
 		var best = Double.POSITIVE_INFINITY
-		for ((_, _, to, _, lowerBoundTicks) in edgesFrom(stance)) {
+		for ((_, _, to, _, lowerBoundTicks) in guideProvider(stance)) {
 			val neighbour = labelOf(to)
 			if (neighbour.isFinite()) best = minOf(best, lowerBoundTicks + neighbour + (detours?.penalty(to) ?: 0.0))
 		}

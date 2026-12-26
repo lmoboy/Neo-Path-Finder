@@ -86,23 +86,32 @@ internal class CoarseEdgeCache(
 		return outgoing.get(key) ?: run {
 			val stance = PackedStance.stance(key)
 			check(key, stance)
-			val edges = if (!standable.isStance(stance)) {
-				if (shafts != null && DiveMovement.openWater(view, stance.x, stance.y, stance.z)) openWaterEdges(shafts, stance) else emptyList()
-			} else {
-				val slowdown = floorSlowdown(stance.x, stance.y, stance.z)
-				val stamped = stampedEdgesFrom(stance).let { edges ->
-					if (slowdown == 1.0) edges else edges.map { it.copy(lowerBoundTicks = it.lowerBoundTicks * slowdown) }
-				}
-				val falling = falls
-				val dropped = falling?.from(stance)
-				val landed = if (falling == null || dropped.isNullOrEmpty()) stamped else stamped + dropped.map { falling.coarseEdge(stance, it) }
-				val sunk = shafts?.edgesFrom(stance).orEmpty()
-				val chained = chains?.let { chains -> chains.from(stance).map { chains.coarseEdge(stance, it) } }.orEmpty()
-				if (sunk.isEmpty() && chained.isEmpty()) landed else landed + sunk + chained
-			}
+			val edges = buildEdges(stance, null)
 			if (outgoing.size >= CACHED_EDGE_LISTS) outgoing.removeFirst()
 			outgoing.put(key, edges)
 			edges
+		}
+	}
+
+	// Only guide lookups can discard destinations without labels. Never put a
+	// filtered list in outgoing, which is also used for full step enumeration.
+	fun guideEdges(stance: Stance, labels: FieldLabels): List<CoarseEdge> =
+		cachedEdgesFrom(stance) ?: buildEdges(stance, labels)
+
+	private fun buildEdges(stance: Stance, labels: FieldLabels?): List<CoarseEdge> {
+		return if (!standable.isStance(stance)) {
+			if (shafts != null && DiveMovement.openWater(view, stance.x, stance.y, stance.z)) openWaterEdges(shafts, stance) else emptyList()
+		} else {
+			val slowdown = floorSlowdown(stance.x, stance.y, stance.z)
+			val stamped = stampedEdgesFrom(stance, labels).let { edges ->
+				if (slowdown == 1.0) edges else edges.map { it.copy(lowerBoundTicks = it.lowerBoundTicks * slowdown) }
+			}
+			val falling = falls
+			val dropped = falling?.from(stance)
+			val landed = if (falling == null || dropped.isNullOrEmpty()) stamped else stamped + dropped.map { falling.coarseEdge(stance, it) }
+			val sunk = shafts?.edgesFrom(stance).orEmpty()
+			val chained = chains?.let { chains -> chains.from(stance).map { chains.coarseEdge(stance, it) } }.orEmpty()
+			if (sunk.isEmpty() && chained.isEmpty()) landed else landed + sunk + chained
 		}
 	}
 
@@ -230,12 +239,13 @@ internal class CoarseEdgeCache(
 	private fun bounces(stance: Stance): Boolean =
 		bounceTemplates.isNotEmpty() && moves.bouncesAt(view, stance.x, stance.y, stance.z)
 
-	private fun stampedEdgesFrom(origin: Stance): List<CoarseEdge> {
+	private fun stampedEdgesFrom(origin: Stance, labels: FieldLabels?): List<CoarseEdge> {
 		val departures = if (bounces(origin)) pads.departures(origin) else NO_TEMPLATES
 		val edges = ArrayList<CoarseEdge>()
 		var next = 0
 		for (template in moves.templatesWithoutBounces) {
 			while (next < departures.size && departures[next] < template.id.value) moves.templates[departures[next++]].edge(view, origin)?.let(edges::add)
+			if (labels != null && !labels.maps(origin.x + template.dx, origin.y + template.dy, origin.z + template.dz)) continue
 			stamper.edge(template, origin)?.takeIf(::fieldTarget)?.let(edges::add)
 		}
 		while (next < departures.size) moves.templates[departures[next++]].edge(view, origin)?.let(edges::add)

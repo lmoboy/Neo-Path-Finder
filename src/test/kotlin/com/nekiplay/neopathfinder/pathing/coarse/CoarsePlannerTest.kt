@@ -5,12 +5,42 @@ import com.nekiplay.neopathfinder.pathing.core.Stance
 import com.nekiplay.neopathfinder.pathing.world.CoarseVoxel
 import com.nekiplay.neopathfinder.pathing.world.CoarseVoxelView
 import com.nekiplay.neopathfinder.pathing.world.CollisionClass
+import it.unimi.dsi.fastutil.longs.Long2DoubleOpenHashMap
 import net.minecraft.world.phys.shapes.Shapes
 import net.minecraft.world.phys.shapes.VoxelShape
 import org.junit.Assert.*
 import org.junit.Test
 
 class CoarsePlannerTest {
+	@Test
+	fun sparseGuidanceMatchesAllEdgesAcrossSpeedAndLabelChanges() {
+		val view = WarmFlatView()
+		val moves = CoarsePlanningState.libraryFor(SimpleMoveOptions())
+		val origin = Stance(-1, 0, 0)
+		val goal = Stance(4, 0, 0)
+		val shared = FieldEdges(view, moves)
+		val all = CoarseEdgeCache(view, moves)
+		fun labels(speed: SpeedClass, z: Int) = FieldLabels(Long2DoubleOpenHashMap().apply {
+			defaultReturnValue(Double.POSITIVE_INFINITY)
+			for (x in -3..3) put(PackedStance.pack(x, 0, z, speed), 4.0 - x)
+		})
+		val north = labels(SpeedClass.STOPPED, -1)
+		val south = labels(SpeedClass.MOVING, 1)
+		for (labels in listOf(north, south, north)) {
+			val field = shared.field(goal, labels, 1)
+			val exhaustive = CoarseValueField(view, moves, goal, labels::label, all::edgesFrom, { 1L })
+			for (speed in SpeedClass.entries) {
+				assertEquals(exhaustive.guide(origin, speed), field.guide(origin, speed), 0.0)
+			}
+			assertTrue(field.guide(origin).isFinite())
+		}
+		val field = shared.field(goal, north, 2)
+		val exhaustive = CoarseValueField(view, moves, goal, north::label, all::edgesFrom, { 2L })
+		assertEquals(exhaustive.steps(origin, 16).map { it.to }, field.steps(origin, 16).map { it.to })
+		assertEquals(exhaustive.chain(origin, null, 6), field.chain(origin, null, 6))
+		assertEquals(all.edgesFrom(origin).map { it.template }, field.edgesFrom(origin).map { it.template })
+	}
+
 	@Test
 	fun correctedPositionCanRejoinOnlyAcrossAnOpenWalk() {
 		val view = WarmFlatView()
