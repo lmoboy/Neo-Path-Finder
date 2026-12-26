@@ -131,11 +131,14 @@ under `neopathfinder/cache/terrain-cache/v1/dv<dataVersion>/` and loaded again o
 sessions, so planning can use remembered terrain without waiting for a live chunk copy.
 
 - Singleplayer worlds use `singleplayer/<save>-<seed>/<dimension>_y<minY>_h<height>/`.
-- Servers use `servers/<address-hash>/<world>/<dimension>_y<minY>_h<height>/`, where the
-  world folder records the login/respawn seed, flat flag, and sea level. Realms use the
-  same layout under `realms/`. Different dimensions, heights, and reported worlds on the
-  same server therefore keep separate caches. Proxy instances with identical metadata
-  share a cache and may return stale terrain outside live chunks.
+- Servers use `servers/<address-hash>/<world>/<dimension>_y<minY>_h<height>/spawn-x<X>-z<Z>-<terrain>/`.
+  Realms use the same structure under `realms/`. The world folder records the seed,
+  flat flag, and sea level from login or respawn. The first server position selects
+  the spawn chunk. Its block types distinguish different maps at the same coordinates.
+  Changes to lighting, entities, or block properties such as redstone power do not affect the folder.
+- Early chunks wait for the spawn chunk. Walking, teleports, and movement corrections
+  keep the selected folder until the next login or respawn. Each folder has its own
+  terrain and learned routes. Previous shared multiplayer caches are ignored.
 - Chunk files are region files with a small binary index and compressed section payloads.
 - A parked journey also keeps its latest certified trajectory, so an identical follow-up
   request can start immediately while normal live planning continues in the background.
@@ -291,9 +294,10 @@ terrain capture and trajectory execution.
   than live chunk storage. Snapshot requests are batched per 3x3 chunk neighborhood and
   cached with invalidation on block changes and chunk reloads, so a client thread stall can
   still delay a live snapshot request until its timeout. Cached disk chunks can serve
-  unloaded areas as remembered terrain, but a server that sends no distinguishing seed for
-  multiple worlds in the same dimension cannot separate those worlds on disk; cached
-  chunks are refreshed when live chunks arrive.
+  unloaded areas as remembered terrain. Lobbies with identical metadata, spawn chunk
+  coordinates, and spawn terrain still share a cache. Changes to spawn terrain or a
+  different login location can create another folder. Baritone imports follow Baritone's
+  own server and dimension layout.
 - The mod packages no oracle/replay regression suite for full path planning; only the pure
   logic unit tests and dev-client smoke checks are present.
 

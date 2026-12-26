@@ -123,7 +123,7 @@ internal class PlanningJourney private constructor(
 		private const val PREWARM_MARGIN_Z = 4
 
 		fun open(preparation: PlanningPreparation, player: LocalPlayer, requestedNanos: Long = System.nanoTime()): PlanningJourney {
-			val terrain = preparation.dumpDirectory?.let { TerrainRecorder(player.level(), TerrainStores.of(player.level())) }
+			val terrain = preparation.dumpDirectory?.let { TerrainStores.of(player.level()) }?.let { TerrainRecorder(player.level(), it) }
 			val source = MinecraftTerrainSource(
 				player.level() as ClientLevel, player, preparation.moveOptions.avoidMobs,
 				searchDistance = preparation.searchDistance,

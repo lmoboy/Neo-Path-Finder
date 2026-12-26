@@ -73,6 +73,7 @@ which are not part of this pathfinder-only build. They have been removed.
 - Keep up to 256 recent chunks in memory per terrain cache.
 
 ### Fixes
+- Separate multiplayer terrain and routes by spawn chunk and block layout. Ignore old shared caches.
 - Stop live refinement when a partial walk runs out of inputs or rejects the complete route.
 - Keep replaying across tiny airborne column changes when both movement samples and feet are in known air.
 - Refresh incomplete routes from a changed start when the goal becomes visible.

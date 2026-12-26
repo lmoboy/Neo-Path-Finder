@@ -2,6 +2,8 @@ package com.nekiplay.neopathfinder.pathing.world.store
 
 import com.lambda.Lambda.LOG
 import com.nekiplay.neopathfinder.pathing.core.PathingChunk
+import com.nekiplay.neopathfinder.pathing.world.streaming.WorldSpawnInfo
+import net.minecraft.client.Minecraft
 import net.minecraft.client.multiplayer.ClientLevel
 import net.minecraft.core.BlockPos
 import net.minecraft.world.level.chunk.LevelChunk
@@ -12,15 +14,37 @@ object ChunkRecorder {
 	private var level: ClientLevel? = null
 	private var cache: TerrainDiskCache? = null
 	private val dirty = LinkedHashMap<Long, LevelChunk>()
+	// A server can unload chunks before sending the first position. Bound those
+	// references if it never sends a matching spawn chunk.
+	private val earlyUnloads = LinkedHashSet<Long>()
+	private const val MAX_EARLY_UNLOADS = 64
 
 	@JvmStatic
 	fun loaded(world: ClientLevel, chunk: LevelChunk) {
+		if (world !== Minecraft.getInstance().level) return
 		if (world !== level) {
 			finishWorld()
 			level = world
 		}
-		if (cache == null) cache = TerrainDiskCache.forWorld(world)
-		dirty[PathingChunk.key(chunk.pos.x, chunk.pos.z)] = chunk
+		val key = PathingChunk.key(chunk.pos.x, chunk.pos.z)
+		earlyUnloads.remove(key)
+		dirty[key] = chunk
+		if (cache == null) tryOpen()
+	}
+
+	internal fun tryOpen() {
+		val world = level ?: return
+		val lobby = WorldSpawnInfo.spawn
+		if (lobby != null && lobby.folder == null) {
+			lobby.resolve { pos ->
+				val chunk = dirty[PathingChunk.key(pos.x, pos.z)] ?: return@resolve null
+				terrainFingerprint(chunk.sections.map { if (it.hasOnlyAir()) null else it.states })
+			}
+			if (lobby.folder == null) return
+			LOG.info("Selected terrain cache for {}", lobby.folder)
+		}
+		cache = TerrainDiskCache.forWorld(world)
+		if (cache != null) earlyUnloads.clear()
 	}
 
 	@JvmStatic
@@ -37,12 +61,21 @@ object ChunkRecorder {
 	@JvmStatic
 	fun unloaded(world: ClientLevel, chunk: LevelChunk) {
 		if (world !== level) return
-		if (dirty.remove(PathingChunk.key(chunk.pos.x, chunk.pos.z), chunk)) capture(chunk)
+		val key = PathingChunk.key(chunk.pos.x, chunk.pos.z)
+		if (dirty[key] !== chunk) return
+		if (cache == null) {
+			earlyUnloads.add(key)
+			if (earlyUnloads.size > MAX_EARLY_UNLOADS) dirty.remove(earlyUnloads.removeFirst())
+			return
+		}
+		dirty.remove(key)
+		capture(chunk)
 	}
 
 	@JvmStatic
 	fun tick() {
 		if (dirty.isEmpty()) return
+		if (cache == null) tryOpen()
 		val deadline = System.nanoTime() + 2_000_000L
 		val iterator = dirty.values.iterator()
 		while (iterator.hasNext() && cache?.canStore == true) {
@@ -56,6 +89,7 @@ object ChunkRecorder {
 	fun finishWorld() {
 		dirty.values.forEach(::capture)
 		dirty.clear()
+		earlyUnloads.clear()
 		level = null
 		cache = null
 	}

@@ -660,7 +660,7 @@ internal class TerrainDiskCache(
 			return shared.putIfAbsent(key, created) ?: created
 		}
 
-		private fun directoryOf(world: ClientLevel): Path? {
+		internal fun directoryOf(world: ClientLevel): Path? {
 			val client = Minecraft.getInstance()
 			val dimension = world.dimension().identifier()
 			val dimensionFolder = TerrainCacheLayout.dimensionFolder(dimension.namespace, dimension.path, world.minY, world.height)
@@ -676,11 +676,13 @@ internal class TerrainDiskCache(
 				return root.resolve("singleplayer").resolve(TerrainCacheLayout.singleplayerFolder(name, seed)).resolve(dimensionFolder)
 			}
 			val server = client.currentServer ?: return null
+			val metadata = WorldSpawnInfo.worldFolder(world) ?: return null
 			val kind = if (server.isRealm()) "realms" else "servers"
-			return root.resolve(kind)
+			val dimensionDirectory = root.resolve(kind)
 				.resolve(TerrainCacheLayout.serverFolder(server.ip, server.name))
-				.resolve(TerrainCacheLayout.worldFolder(WorldSpawnInfo.known, WorldSpawnInfo.seed, WorldSpawnInfo.flat, WorldSpawnInfo.seaLevel))
+				.resolve(metadata)
 				.resolve(dimensionFolder)
+			return WorldSpawnInfo.spawn?.directory(dimensionDirectory)
 		}
 
 		private fun compress(bytes: ByteArray): ByteArray {
