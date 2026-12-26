@@ -183,9 +183,19 @@ internal class CoarseService(
 		frame
 	}
 
-	fun resumable(leg: Int, start: Stance, speed: SpeedClass, view: CoarseVoxelView): Frame? {
+	fun resumable(leg: Int, start: Stance, speed: SpeedClass, view: CoarseVoxelView, cancelled: () -> Boolean): Frame? {
 		follow(leg, start, speed)
-		val frame = lock.withLock { standing(leg)?.takeIf { it.goal == goals[leg] } } ?: return null
+		fun current() = lock.withLock { standing(leg)?.takeIf { it.goal == goals[leg] } }
+		var frame = current() ?: return null
+		val target = frame.goal
+		// A correction can land on labels for a frontier that is no longer
+		// useful. Try the newly visible goal before reusing that partial field.
+		if (world != null && startupOptions != null && frame.start != start && frame.route.goal != target &&
+			view.isKnown(target.x, target.y, target.z) && !cancelled()
+		) {
+			retryGuidance(world, leg, start, target, cancelled, savedOnly = false)
+			frame = current() ?: return null
+		}
 		if (frame.labels.maps(start)) return frame
 		if (!frame.provisional || frame.route.goal != frame.goal) return null
 		if (!frame.labels.canWalkOntoRoute(start, view, moves)) return null

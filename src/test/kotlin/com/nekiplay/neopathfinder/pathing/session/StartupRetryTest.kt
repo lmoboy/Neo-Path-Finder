@@ -2,6 +2,7 @@ package com.nekiplay.neopathfinder.pathing.session
 
 import com.nekiplay.neopathfinder.pathing.actions.SimpleMoveOptions
 import com.nekiplay.neopathfinder.pathing.core.Stance
+import com.nekiplay.neopathfinder.pathing.coarse.SpeedClass
 import com.nekiplay.neopathfinder.pathing.world.store.NavigationCache
 import com.nekiplay.neopathfinder.pathing.world.streaming.FlatSource
 import com.nekiplay.neopathfinder.pathing.world.snapshot.BlockPhysicsTable
@@ -89,6 +90,32 @@ class StartupRetryTest {
 				assertTrue(reads.get() > 0)
 				assertNull(service.frame(0))
 			}
+		}
+	}
+
+	@Test
+	fun changedStartRefreshesAPartialFieldWhenTheGoalIsVisible() {
+		val source = object : FlatSource() {
+			override val navigation = NavigationCache(folder.root.toPath().resolve("navigation.bin"))
+			var visible = false
+			override fun isReadable(chunkX: Int, chunkZ: Int) = visible || chunkX < 4
+		}
+		val world = source.world()
+		val service = CoarseService(world, listOf(nodes.last()), { error("Unexpected graph access") },
+			listOf(nodes.first()), 250_000, startupOptions = SimpleMoveOptions())
+		try {
+			source.navigation.remember(nodes)
+			val deadline = System.nanoTime() + 3_000_000_000L
+			val partial = requireNotNull(service.awaitRoute(0, nodes.first(), { System.nanoTime() >= deadline }))
+			assertNotEquals(partial.route.goal, partial.goal)
+			assertTrue(partial.labels.maps(nodes[10]))
+			source.visible = true
+			val full = requireNotNull(service.resumable(0, nodes[10], SpeedClass.STOPPED, world.snapshot) { false })
+			assertEquals(nodes.drop(10), full.route.nodes)
+			assertEquals(nodes.last(), full.goal)
+		} finally {
+			service.close()
+			world.close()
 		}
 	}
 
