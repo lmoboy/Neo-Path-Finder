@@ -12,6 +12,7 @@ which are not part of this pathfinder-only build. They have been removed.
 - Bump the mod version to 1.1.2 for the descent fix.
 
 ### Performance
+- Yield during long graph repairs and interrupt outdated searches after a correction or goal change.
 - Benchmark twenty starts on a copy of the offline lobby route and terrain.
 - Skip collision margins when nearby blocks stay inside their cells.
 - Replay walking and jumping inputs on the offline lobby terrain cache.

@@ -13,6 +13,22 @@ import org.junit.Test
 
 class CoarsePlannerTest {
 	@Test
+	fun repairKeepsTheExpansionBudgetAndResumesFromACorrection() {
+		val start = Stance(0, 0, 0)
+		val goal = Stance(96, 0, 0)
+		val planner = CoarsePlanner(WarmFlatView(), CoarsePlanningState.libraryFor(SimpleMoveOptions()), start, goal)
+		val limited = planner.repair(maxExpansions = 17)
+		assertTrue(limited.expansionLimitReached)
+		assertEquals(17, limited.processedNodes)
+		var polls = 0
+		val stopped = planner.repair(maxExpansions = 10_000) { ++polls >= 2 }
+		assertTrue(stopped.cancelled)
+		assertTrue(stopped.processedNodes in 1..16)
+		planner.updateStart(Stance(95, 0, 0))
+		assertTrue(planner.repair(maxExpansions = 1000).converged)
+	}
+
+	@Test
 	fun sparseGuidanceMatchesAllEdgesAcrossSpeedAndLabelChanges() {
 		val view = WarmFlatView()
 		val moves = CoarsePlanningState.libraryFor(SimpleMoveOptions())

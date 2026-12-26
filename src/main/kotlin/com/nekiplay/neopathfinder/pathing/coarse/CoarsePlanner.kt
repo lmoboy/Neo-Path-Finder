@@ -233,12 +233,18 @@ class CoarsePlanner(
 		var processed = 0
 		var closure: ForwardClosure? = null
 		while (true) {
-			val slice = minOf(REPAIR_SLICE, maxExpansions - processed)
-			val result = search.computeShortestPath(Duration.INFINITE, slice, cancelled)
+			// Yield long batches without resetting the expansion limit or
+			// spending an extra forward proof budget on every time slice.
+			val slice = minOf(REPAIR_SLICE - processed % REPAIR_SLICE, maxExpansions - processed)
+			val result = search.computeShortestPath(50.milliseconds, slice, cancelled)
 			processed += result.processedNodes
+			if (result.timedOut) {
+				Thread.yield()
+				continue
+			}
 			if (!result.expansionLimitReached || processed >= maxExpansions) return result.copy(processedNodes = processed)
 			val proof = closure ?: ForwardClosure(search.start).also { closure = it }
-			if (proof.exhausted(REPAIR_SLICE / FORWARD_SHARE)) {
+			if (proof.exhausted(REPAIR_SLICE / FORWARD_SHARE, cancelled)) {
 				unreachableReport = "the start's forward closure of ${proof.size} nodes reaches neither the goal nor the frontier"
 				return result.copy(processedNodes = processed, provenUnreachable = true)
 			}
@@ -263,9 +269,10 @@ class CoarsePlanner(
 
 		val size: Int get() = seen.size
 
-		fun exhausted(budget: Int): Boolean {
+		fun exhausted(budget: Int, cancelled: () -> Boolean): Boolean {
 			if (reaching) return false
 			repeat(budget) {
+				if (it % 16 == 0 && cancelled()) return false
 				while (!corridor.unrestricted && (open.isEmpty || expanded >= corridor.limit)) {
 					if (open.isEmpty && deferred.isEmpty()) return true
 					corridor.widen()

@@ -61,7 +61,7 @@ internal class CoarseService(
 		val provisional: Boolean = false,
 	)
 
-	private class Request(val leg: Int, val stance: Stance, val speed: SpeedClass)
+	private class Request(val leg: Int, val stance: Stance, val speed: SpeedClass, val waiting: Boolean)
 
 	private class Failure(val start: Stance, val reason: String)
 
@@ -133,10 +133,10 @@ internal class CoarseService(
 		lock.withLock { published.signalAll() }
 	}
 
-	fun follow(leg: Int, stance: Stance, speed: SpeedClass) = lock.withLock {
+	fun follow(leg: Int, stance: Stance, speed: SpeedClass, waiting: Boolean = false) = lock.withLock {
 		val current = request
-		if (current == null || current.leg != leg || current.stance != stance || current.speed != speed) {
-			request = Request(leg, stance, speed)
+		if (current == null || current.leg != leg || current.stance != stance || current.speed != speed || current.waiting != waiting) {
+			request = Request(leg, stance, speed, waiting)
 		}
 	}
 
@@ -198,7 +198,7 @@ internal class CoarseService(
 		var retryAt = if (frame(leg)?.start?.let { it != start } == true) began else began + RETRY_DELAY_NANOS
 		var retries = 0
 		while (!cancelled() && !closed) {
-			follow(leg, start, SpeedClass.STOPPED)
+			follow(leg, start, SpeedClass.STOPPED, waiting = true)
 			if (goal(leg) != target) {
 				target = goal(leg)
 				retries = 0
@@ -434,7 +434,7 @@ internal class CoarseService(
 		try {
 			settleRoute(leg, timings)
 		} finally {
-			if (!backlogs[leg]) settledRevisions.set(leg, through)
+			if (!dirty[leg] && !backlogs[leg]) settledRevisions.set(leg, through)
 			settling = null
 		}
 		val millis = timings.elapsedMillis
@@ -470,36 +470,49 @@ internal class CoarseService(
 		val state = legs[leg]
 		val planner = state.planner
 		val start = starts[leg]
+		val goal = planner.goalStance
+		// Interrupt obsolete work for a new command or correction. Ordinary
+		// follower updates must leave the background field free to converge.
+		var interrupted = false
+		fun obsolete(): Boolean {
+			if (!interrupted) interrupted = closed || lock.withLock {
+				val wanted = request
+				goals[leg] != goal || wanted != null && wanted.waiting && wanted.leg == leg && wanted.stance != start
+			}
+			if (interrupted) dirty[leg] = true
+			return interrupted
+		}
 		backlogs[leg] = timings.measure("sync") { planner.continueSync(SYNC_SLICE_STANCES, near = start) }
 		if (backlogs[leg]) dirty[leg] = true
+		if (obsolete()) return
 		if (!backlogs[leg] && lock.withLock { frames[leg] == null }) {
-			val goal = planner.goalStance
 			val direct = timings.measure("corridor") {
-				planner.straightWalk(start, revision, ::closed)
+				planner.straightWalk(start, revision, ::obsolete)
 					?: searchChunks(leg, planner, start, goal)
 			}
 			val guidance = if (elevated(start, goal)) direct else direct ?: timings.measure("forward") {
 				val started = System.nanoTime()
-				planner.initialRoute(start, revision) { closed || System.nanoTime() - started >= FORWARD_BUDGET_NANOS }
+				planner.initialRoute(start, revision) { obsolete() || System.nanoTime() - started >= FORWARD_BUDGET_NANOS }
 			}
-			if (guidance != null && !closed && goal == this.goal(leg)) {
+			if (guidance != null && !obsolete()) {
 				publish(leg, start, guidance, timings, guidance.walkLabels())
 				world?.navigation?.remember(guidance.nodes)
 			}
 		}
-		val repair = timings.measure("repair") { planner.repair(maxExpansions = expansionBudget, cancelled = ::closed) }
-		if (closed) return
+		if (obsolete()) return
+		val repair = timings.measure("repair") { planner.repair(maxExpansions = expansionBudget, cancelled = ::obsolete) }
+		if (obsolete()) return
 		if (!repair.converged && !repair.provenUnreachable) {
 			val stall = repair.stall?.let { "; stalled: $it" } ?: ""
 			return fail(leg, start, "coarse search did not converge within $expansionBudget expansions$stall")
 		}
 		val route = if (repair.provenUnreachable) null else {
 			val framed = lock.withLock { frames[leg] } != null
-			if (expandsField && framed && !backlogs[leg]) timings.measure("field") { planner.expandSearchField(cancelled = ::closed) }
+			if (expandsField && framed && !backlogs[leg]) timings.measure("field") { planner.expandSearchField(cancelled = ::obsolete) }
 			if (!framed) dirty[leg] = true
-			timings.measure("route") { state.routePlan(revision, ::closed, expansionBudget) }
+			timings.measure("route") { state.routePlan(revision, ::obsolete, expansionBudget) }
 		}
-		if (closed) return
+		if (obsolete()) return
 		if (route == null) {
 			val group = state.edges
 			if (state.forgetMemory(start, speeds[leg])) {
@@ -565,6 +578,7 @@ internal class CoarseService(
 	}
 
 	private fun fail(leg: Int, start: Stance, reason: String) = lock.withLock {
+		if (leg in retargets) return@withLock
 		failures[leg] = Failure(start, reason)
 		published.signalAll()
 	}
