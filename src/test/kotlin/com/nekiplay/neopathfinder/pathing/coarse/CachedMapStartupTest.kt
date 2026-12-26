@@ -145,6 +145,42 @@ class CachedMapStartupTest {
 		}
 	}
 
+	@Test
+	fun changedLobbyStartWithoutHints() {
+		val source = System.getenv("NEOPATH_OFFLINE_CHUNKS")?.let(::File)
+		assumeTrue("Requires the offline lobby chunks", source?.isDirectory == true)
+		SharedConstants.tryDetectVersion()
+		Bootstrap.bootStrap()
+		check(source!!.copyRecursively(folder.root.resolve("chunks")))
+		val start = Stance(-33, 202, -103)
+		val goal = Stance(-98, 142, 111)
+		val bounds = SimulationSnapshotBounds(-256, -64, -320, 191, 319, 271)
+		val options = SimpleMoveOptions(
+			jumpPenaltyTicks = 20.0, maxWalkOffDepth = SimpleMoveOptions.FULL_WALK_OFF_DEPTH,
+			maxDropSpan = SimpleMoveOptions.FULL_DROP_SPAN, maxJumpDrop = SimpleMoveOptions.FULL_JUMP_DROP,
+		)
+		CoarsePlanningState.prewarm(options)
+		TerrainDiskCache(folder.root.toPath(), -4, 24, 4903).use { cache ->
+			val begin = System.nanoTime()
+			fun elapsed() = (System.nanoTime() - begin) / 1e6
+			val world = PathingWorld(bounds, CachedSource(cache, minSectionY = -4), options.hazards)
+			try {
+				CoarseService(world, listOf(goal), {
+					listOf(CoarsePlanningState(world.snapshot, options, start, goal))
+				}, listOf(start), 250_000, startupOptions = options).use { service ->
+					service.start()
+					val frame = requireNotNull(service.awaitRoute(0, start, { elapsed() > 8400 }))
+					check(frame.route.nodes.first() == start && frame.route.goal == goal)
+					println("BENCH changedStart nodes=${frame.route.nodes.size} routeMs=${elapsed()}")
+					val profile = PlayerPhysicsProfile(0.346256, 0.3, 0.08, 0.42, 1.2, 0.6, false, 0.6, 1.8)
+					certify(service, world, frame, profile, Vec3(-32.5, 202.0, -102.5), Rotation.ZERO, ::elapsed)
+				}
+			} finally {
+				world.close()
+			}
+		}
+	}
+
 	/** Replay the teleport retry using a private copy of the singleplayer navigation index. */
 	@Test
 	fun repeatedLobbyGuidance() {
