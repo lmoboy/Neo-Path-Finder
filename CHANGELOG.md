@@ -16,6 +16,7 @@ which are not part of this pathfinder-only build. They have been removed.
 - Bump the mod version to 1.1.2 for the descent fix.
 
 ### Performance
+- Search beyond narrow corridors on steep climbs and verify longer drops above the goal.
 - Check for a shorter local walk before validating a long saved detour between nearby endpoints.
 - Interrupt terrain synchronization every 32 positions and reuse sorted movement states.
 - Pause graph repair while a journey is parked. Resume from the next command with queued terrain changes.

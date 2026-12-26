@@ -217,13 +217,15 @@ class CachedMapStartupTest {
 	@Test
 	fun savedLobbyStart() = offlineStartup(Stance(-74, 200, -121), saved = true)
 
-	private fun offlineStartup(start: Stance, saved: Boolean) {
+	@Test
+	fun uphillLobbyStartWithoutHints() = offlineStartup(Stance(-127, 149, 19), saved = false, goal = Stance(-79, 200, -122))
+
+	private fun offlineStartup(start: Stance, saved: Boolean, goal: Stance = Stance(-98, 142, 111)) {
 		val source = System.getenv("NEOPATH_OFFLINE_CHUNKS")?.let(::File)
 		assumeTrue("Requires the offline lobby chunks", source?.isDirectory == true)
 		SharedConstants.tryDetectVersion()
 		Bootstrap.bootStrap()
 		check(source!!.copyRecursively(folder.root.resolve("chunks")))
-		val goal = Stance(-98, 142, 111)
 		val expected = if (saved) {
 			val navigation = source.parentFile.resolve("navigation.bin")
 			assumeTrue("Requires recorded lobby routes", navigation.isFile)
@@ -249,7 +251,8 @@ class CachedMapStartupTest {
 					service.start()
 					val frame = requireNotNull(service.awaitRoute(0, start, { elapsed() > 8400 }))
 					check(frame.route.nodes.first() == start && frame.route.goal == goal)
-					val name = if (saved) "savedStart" else "changedStart"
+					val name = if (saved) "savedStart" else if (goal.y > start.y) "uphillStart" else "changedStart"
+					if (goal.y > start.y) check(frame.provisional)
 					println("BENCH $name nodes=${frame.route.nodes.size} routeMs=${elapsed()}")
 					val profile = PlayerPhysicsProfile(0.346256, 0.3, 0.08, 0.42, 1.2, 0.6, false, 0.6, 1.8)
 					certify(service, world, frame, profile, Vec3(start.x + 0.5, start.y.toDouble(), start.z + 0.5), Rotation.ZERO, ::elapsed)

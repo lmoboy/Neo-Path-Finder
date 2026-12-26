@@ -5,6 +5,9 @@ import com.nekiplay.neopathfinder.pathing.core.Stance
 import com.nekiplay.neopathfinder.pathing.world.CoarseVoxel
 import com.nekiplay.neopathfinder.pathing.world.CoarseVoxelView
 import com.nekiplay.neopathfinder.pathing.world.CollisionClass
+import com.nekiplay.neopathfinder.pathing.world.snapshot.SimulationSnapshotBounds
+import com.nekiplay.neopathfinder.pathing.world.snapshot.SnapshotBlockPhysics
+import com.nekiplay.neopathfinder.pathing.world.snapshot.SnapshotSimulationEnvironment
 import it.unimi.dsi.fastutil.longs.Long2DoubleOpenHashMap
 import net.minecraft.core.BlockPos
 import net.minecraft.world.phys.shapes.Shapes
@@ -135,6 +138,33 @@ class CoarsePlannerTest {
 		assertFalse("unknown", labels.canWalkOntoRoute(corrected, unknown, moves))
 		assertFalse("occupied", labels.canWalkOntoRoute(corrected, occupied, moves))
 		assertFalse("blocked", labels.canWalkOntoRoute(corrected, blocked, moves))
+	}
+
+	@Test
+	fun uphillGuidanceChecksTheDropAndReportsOnlyMovementCosts() {
+		val start = Stance(0, 0, 0)
+		val goal = Stance(64, 16, 0)
+		val view = SnapshotSimulationEnvironment.synthetic(SimulationSnapshotBounds(-8, -8, -8, 72, 32, 8), buildMap {
+			for (x in 0..64) {
+				if (x == 39) continue
+				val height = when {
+					x < 6 -> 0
+					x < 12 -> -1
+					x <= 38 -> minOf(18, x - 12)
+					else -> 16
+				}
+				put(BlockPos(x, height - 1, 0), SnapshotBlockPhysics.FULL_CUBE)
+			}
+		})
+		fun find(span: Int) = forwardRoute(view, CoarsePlanningState.libraryFor(SimpleMoveOptions(maxDropSpan = span)),
+			start, goal, 2) { false }
+		assertNull(find(1))
+		val route = requireNotNull(find(2))
+		assertEquals(start, route.nodes.first())
+		assertEquals(goal, route.goal)
+		assertTrue(route.edges.any { it.from.x == 38 && it.to.x == 40 })
+		assertEquals(route.edges.sumOf { it.lowerBoundTicks }, route.lowerBoundTicks, 1e-8)
+		assertEquals(route.edges.flatMapTo(HashSet()) { it.readSet }, route.dependencies)
 	}
 
 	@Test

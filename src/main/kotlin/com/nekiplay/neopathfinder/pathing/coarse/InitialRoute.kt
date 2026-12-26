@@ -23,15 +23,26 @@ internal fun forwardRoute(
 	val distance = maxOf(abs(start.x - goal.x), abs(start.z - goal.z))
 	if (distance !in (if (local) 1..16 else 48..1024) || !view.isKnown(goal.x, goal.y, goal.z)) return null
 	val limit = if (local) 256 else 12_000
+	// Tall climbs often leave the horizontal corridor to reach stairs or an upper ledge.
+	val climb = !local && goal.y - start.y >= 16
 	val terrain = view.cursor()
-	class Step(val at: Stance, val via: CoarseEdge?, val parent: Step?, val cost: Double)
+	class Step(val at: Stance, val via: CoarseEdge?, val parent: Step?, val score: Double)
 	class Candidate(val at: Stance, val prefix: Step, val template: MotionTemplate?, val priority: Double)
 	val queue = PriorityQueue<Candidate>(compareBy { it.priority })
 	// Keep the boundary so detours can resume without repeating validated work.
 	// Limit each band even if the frontier never empties along a blocked wall.
 	val deferred = ArrayList<Candidate>()
-	val corridor = ForwardCorridor(start, goal)
+	val corridor = if (climb) null else ForwardCorridor(start, goal)
 	val closed = HashSet<Stance>()
+	val footing = if (climb) HashMap<Stance, Boolean>() else null
+	fun usable(at: Stance) = view.isKnown(at.x, at.y, at.z) && !view.entityAt(at.x, at.y, at.z) &&
+		terrain.canStandAt(at.x, at.y, at.z)
+
+	// Rank each lost block below the goal like a 20-block horizontal detour.
+	// Keep this bias out of the verified movement costs.
+	fun descent(from: Stance, to: Stance): Double =
+		if (climb) 280.0 * (minOf(from.y, goal.y) - to.y).coerceAtLeast(0) else 0.0
+
 	val steps = moves.templates.filter {
 		val span = maxOf(abs(it.dx), abs(it.dz))
 		when (it.movement) {
@@ -40,10 +51,14 @@ internal fun forwardRoute(
 			else -> false
 		}
 	}
+	// A route over the goal may need a longer drop to reach the lower floor.
+	val ledgeSteps = if (!climb) steps else steps + moves.templates.filter {
+		it.movement == MovementId.DROP && it.dy >= -3 && maxOf(abs(it.dx), abs(it.dz)) in 2..3
+	}
 	queue.add(Candidate(start, Step(start, null, null, 0.0), null, 0.0))
 	while (closed.size < limit) {
 		if (cancelled()) return null
-		if (!corridor.unrestricted && (queue.isEmpty() || closed.size >= corridor.limit)) {
+		if (corridor != null && !corridor.unrestricted && (queue.isEmpty() || closed.size >= corridor.limit)) {
 			corridor.widen()
 			for (candidate in deferred) queue.add(candidate)
 			deferred.clear()
@@ -51,7 +66,7 @@ internal fun forwardRoute(
 		if (queue.isEmpty()) return null
 		val candidate = queue.poll()
 		if (candidate.at in closed) continue
-		if (!corridor.contains(candidate.at)) {
+		if (corridor != null && !corridor.contains(candidate.at)) {
 			deferred.add(candidate)
 			continue
 		}
@@ -62,7 +77,7 @@ internal fun forwardRoute(
 		val step = if (template == null) parent else {
 			val edge = template.edge(terrain, parent.at) ?: continue
 			if (!edge.standingStart || edge.flips.isNotEmpty() || edge.to != candidate.at) continue
-			val verified = Step(edge.to, edge, parent, parent.cost + edge.lowerBoundTicks)
+			val verified = Step(edge.to, edge, parent, parent.score + edge.lowerBoundTicks + descent(parent.at, edge.to))
 			val priority = candidate.priority + (edge.lowerBoundTicks - template.minimumTicks)
 			if (priority > (queue.peek()?.priority ?: Double.POSITIVE_INFINITY)) {
 				queue.add(Candidate(edge.to, verified, null, priority))
@@ -74,14 +89,21 @@ internal fun forwardRoute(
 		if (step.at == goal) {
 			val edges = generateSequence(step) { it.parent }.mapNotNull { it.via }.toList().asReversed()
 			return CoarseRoutePlan(revision, listOf(start) + edges.map { it.to }, edges,
-				step.cost, edges.flatMapTo(HashSet()) { it.readSet })
+				edges.sumOf { it.lowerBoundTicks }, edges.flatMapTo(HashSet()) { it.readSet })
 		}
-		for (move in steps) {
+		for (move in if (step.at.y > goal.y) ledgeSteps else steps) {
 			val target = step.at.offset(move.dx, move.dy, move.dz)
-			if (target in closed || !view.isKnown(target.x, target.y, target.z) ||
-				view.entityAt(target.x, target.y, target.z) || !terrain.canStandAt(target.x, target.y, target.z)) continue
+			if (target in closed) continue
+			val standable = footing?.getOrPut(target) { usable(target) } ?: usable(target)
+			if (!standable) continue
 			val remaining = hypot((goal.x - target.x).toDouble(), (goal.z - target.z).toDouble())
-			val priority = step.cost + move.minimumTicks + 14.0 * remaining + 3.0 * abs(goal.y - target.y)
+			val height = goal.y - target.y
+			val vertical = when {
+				!climb -> 3.0 * abs(height)
+				height > 0 -> 35.0 * height
+				else -> -2.0 * height
+			}
+			val priority = step.score + move.minimumTicks + 14.0 * remaining + vertical + descent(step.at, target)
 			queue.add(Candidate(target, step, move, priority))
 		}
 	}
