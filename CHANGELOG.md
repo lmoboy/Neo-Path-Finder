@@ -56,6 +56,7 @@ which are not part of this pathfinder-only build. They have been removed.
 - Keep up to 256 recent chunks in memory per terrain cache.
 
 ### Fixes
+- Ignore stale client chunk slots after teleport so they cannot hide cached terrain.
 - Test that a saved route cannot bypass a missing or blocked destination.
 - Show progress after 1.5 seconds of planning and log the first certified path.
 - Retry saved and fresh guidance independently while the graph worker is busy.

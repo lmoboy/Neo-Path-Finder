@@ -28,7 +28,6 @@ import net.minecraft.world.level.chunk.LevelChunkSection
 import net.minecraft.world.level.chunk.PalettedContainer
 import net.minecraft.world.level.chunk.status.ChunkStatus
 import java.util.concurrent.CompletableFuture
-import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 import kotlin.math.abs
 import kotlin.math.ceil
@@ -54,7 +53,10 @@ internal class MinecraftTerrainSource(
 	@Volatile
 	private var detached = Long2ObjectOpenHashMap<Array<LevelChunkSection>>()
 	private val detachOrder = LongLinkedOpenHashSet()
-	private val admitted: MutableSet<Long> = ConcurrentHashMap.newKeySet()
+	private val liveIndex = LiveChunkIndex { x, z ->
+		chunkManager.getChunk(x, z, ChunkStatus.FULL, false)?.sections
+	}
+	private val admitted = liveIndex.admitted
 	private var admittedX = Int.MIN_VALUE
 	private var admittedZ = Int.MIN_VALUE
 	private var admittedRadius = Int.MIN_VALUE
@@ -82,16 +84,20 @@ internal class MinecraftTerrainSource(
 	private var snapshotSections = 0
 
 	init {
-		// Anything already streamed in is readable, whether it sits inside [searchDistance] or not.
-		forEachLiveChunk { chunkX, chunkZ -> admitted.add(PathingChunk.key(chunkX, chunkZ)) }
+		check(isOnClientThread()) { "Live chunk storage may only be read on the client thread" }
+		val live = chunkManager.storage.chunks
+		var stale = 0
+		for (index in 0 until live.length()) {
+			val pos = live.get(index)?.pos ?: continue
+			if (!liveIndex.discover(pos.x, pos.z)) stale++
+		}
+		if (stale > 0) com.lambda.Lambda.LOG.info("Terrain startup ignored {} stale chunk slots, {} live chunks", stale, admitted.size)
 	}
 
 	/** Must only be called on the client thread. */
 	private fun liveSections(chunkX: Int, chunkZ: Int): Array<LevelChunkSection>? {
 		check(isOnClientThread()) { "Live chunk sections may only be read on the client thread" }
-		val key = PathingChunk.key(chunkX, chunkZ)
-		if (key in admitted) chunkManager.getChunk(chunkX, chunkZ, ChunkStatus.FULL, false)?.sections?.let { return it }
-		return detached[key]
+		return liveIndex.sections(chunkX, chunkZ) ?: detached[PathingChunk.key(chunkX, chunkZ)]
 	}
 
 	override fun isReadable(chunkX: Int, chunkZ: Int): Boolean {
@@ -286,12 +292,6 @@ internal class MinecraftTerrainSource(
 		disk?.forEachChunk { chunkX, chunkZ ->
 			if (!isLiveReadable(chunkX, chunkZ)) action(chunkX, chunkZ)
 		}
-	}
-
-	private fun forEachLiveChunk(action: (chunkX: Int, chunkZ: Int) -> Unit) {
-		check(isOnClientThread()) { "Live chunk storage may only be read on the client thread" }
-		val live = chunkManager.storage.chunks
-		for (index in 0 until live.length()) live.get(index)?.pos?.let { action(it.x, it.z) }
 	}
 
 	override fun attach(chunkX: Int, chunkZ: Int): Boolean {
