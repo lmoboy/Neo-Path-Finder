@@ -11,6 +11,7 @@ which are not part of this pathfinder-only build. They have been removed.
 - Bump the mod version to 1.1.2 for the descent fix.
 
 ### Performance
+- Replay walking and jumping inputs on the offline lobby terrain cache.
 - Limit walk style selection to the three segments used for turn detection.
 - Skip jump and ledge checks that cannot reach a labeled steering target.
 - Benchmark first certified movement from the offline lobby spawn on fresh and learned routes.

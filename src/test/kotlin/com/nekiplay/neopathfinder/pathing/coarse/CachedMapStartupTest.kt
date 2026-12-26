@@ -4,7 +4,9 @@ import com.lambda.interaction.managers.rotating.Rotation
 import com.nekiplay.neopathfinder.pathing.actions.MotionConstraints
 import com.nekiplay.neopathfinder.pathing.actions.SimpleMoveOptions
 import com.nekiplay.neopathfinder.pathing.core.Stance
+import com.nekiplay.neopathfinder.pathing.physics.MovementSimulationInput
 import com.nekiplay.neopathfinder.pathing.physics.MovementSimulationState
+import com.nekiplay.neopathfinder.pathing.physics.MovementSimulator
 import com.nekiplay.neopathfinder.pathing.physics.PlayerPhysicsProfile
 import com.nekiplay.neopathfinder.pathing.session.CoarseFollower
 import com.nekiplay.neopathfinder.pathing.session.CoarseService
@@ -135,7 +137,56 @@ class CachedMapStartupTest {
 		}
 	}
 
-	private class CachedSource(val cache: TerrainDiskCache, override val navigation: NavigationCache? = null) : TerrainSource {
+	/** Replay short input sequences on the singleplayer copy of the lobby, including its negative build height. */
+	@Test
+	fun offlineLobbyMovement() {
+		val source = System.getenv("NEOPATH_OFFLINE_CHUNKS")
+		assumeTrue("Set NEOPATH_OFFLINE_CHUNKS to the offline lobby chunks directory", !source.isNullOrBlank())
+		SharedConstants.tryDetectVersion()
+		Bootstrap.bootStrap()
+		check(File(source).copyRecursively(folder.root.resolve("chunks")))
+		val bounds = SimulationSnapshotBounds(-128, -64, -208, 31, 319, -33)
+		TerrainDiskCache(folder.root.toPath(), -4, 24, 4903).use { cache ->
+			val world = PathingWorld(bounds, CachedSource(cache, minSectionY = -4), SimpleMoveOptions().hazards)
+			try {
+				val profile = PlayerPhysicsProfile(0.1, 0.3, 0.08, 0.42, 0.6, 0.0, false, 0.6, 1.8)
+				val start = Vec3(-48.5, 200.0, -121.5)
+				val inputs = List(48) { i ->
+					List(20) { tick ->
+						MovementSimulationInput(forward = 1.0, sprint = i % 2 == 0, jump = tick == i % 4 && i % 4 != 0)
+					}
+				}
+				val starts = inputs.indices.map { MovementSimulationState.synthetic(profile, start, Rotation(it * 7.5, 0.0)) }
+				val tracked = world.snapshot.trackingView()
+				for (i in inputs.indices) {
+					val reference = MovementSimulator(profile, tracked, starts[i])
+					val actual = MovementSimulator(profile, world.snapshot, starts[i])
+					for (input in inputs[i]) check(reference.tickMovement(input) == actual.tickMovement(input))
+				}
+				val runs = System.getenv("NEOPATH_PROFILE_RUNS")?.toIntOrNull() ?: return
+				repeat(runs) { run ->
+					var checksum = 0.0
+					val began = System.nanoTime()
+					repeat(100) {
+						for (i in inputs.indices) {
+							val sim = MovementSimulator(profile, world.snapshot, starts[i])
+							for (input in inputs[i]) checksum += sim.tickMovement(input).position.x
+						}
+					}
+					val frames = 100 * inputs.sumOf { it.size }
+					println("BENCH offline run=$run frames=$frames ms=${(System.nanoTime() - began) / 1e6} checksum=$checksum")
+				}
+			} finally {
+				world.close()
+			}
+		}
+	}
+
+	private class CachedSource(
+		val cache: TerrainDiskCache,
+		override val navigation: NavigationCache? = null,
+		val minSectionY: Int = 0,
+	) : TerrainSource {
 		override fun isReadable(chunkX: Int, chunkZ: Int) = cache.hasChunk(chunkX, chunkZ)
 		override fun mayLoad(chunkX: Int, chunkZ: Int) = false
 		override fun derive(sectionKey: Long, table: BlockPhysicsTable): ImmutableSnapshotSection? {
@@ -143,7 +194,7 @@ class CachedMapStartupTest {
 			val y = SectionPos.y(sectionKey)
 			val z = SectionPos.z(sectionKey)
 			val chunk = cache.loadChunk(x, z) ?: return null
-			val states = chunk.states[y] ?: return ImmutableSnapshotSection.uniform(SnapshotBlockPhysics.AIR)
+			val states = chunk.states[y - minSectionY] ?: return ImmutableSnapshotSection.uniform(SnapshotBlockPhysics.AIR)
 			return SectionDerivation.derive(states, table, x * 16, y * 16, z * 16, EmptyBlockGetter.INSTANCE)
 		}
 		override fun physicsAt(x: Int, y: Int, z: Int, table: BlockPhysicsTable) = null
