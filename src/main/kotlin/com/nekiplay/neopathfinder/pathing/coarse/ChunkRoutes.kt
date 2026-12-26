@@ -127,6 +127,15 @@ internal fun restoreOrRepair(
 	view: CoarseVoxelView, moves: SimpleMoveLibrary, nodes: List<Stance>, goal: Stance, revision: Long,
 	report: (String) -> Unit, cancelled: () -> Boolean,
 ): CoarseRoutePlan? {
+	// Directed crossings can send nearby endpoints around an entire building.
+	// Keep the saved detour available if the local search cannot cross a wall.
+	if (nodes.size >= 64 && nodes.last() == goal && nodes.first().y == goal.y) {
+		val local = forwardRoute(view, moves, nodes.first(), goal, revision, local = true, cancelled = cancelled)
+		if (local != null && local.nodes.size < nodes.size && !cancelled()) {
+			report("shortened saved route from ${nodes.size} to ${local.nodes.size} nodes")
+			return local
+		}
+	}
 	val first = AtomicReference<RejectedTransition>()
 	val route = restoreGuidance(view, moves, nodes, goal, revision, parallel = true,
 		rejected = { first.compareAndSet(null, it) }, cancelled = cancelled)

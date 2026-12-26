@@ -23,6 +23,25 @@ class NavigationCacheTest {
 	private fun line(a: Int, b: Int) = (a..b).map { Stance(it, 0, 0) }
 
 	@Test
+	fun nearbyEndpointsSkipLongSavedDetoursUnlessBlocked() {
+		val bounds = SimulationSnapshotBounds(-10, -10, -10, 48, 10, 48)
+		val moves = CoarsePlanningState.libraryFor(SimpleMoveOptions(allowDiagonal = false))
+		val nodes = (0..32).map { Stance(0, 0, it) } + (1..6).map { Stance(it, 0, 32) } +
+			(31 downTo 0).map { Stance(6, 0, it) }
+		fun restore(shortcut: Boolean, stop: Boolean = false): List<Stance>? {
+			val ground = buildMap {
+				for (node in nodes) put(BlockPos(node.x, -1, node.z), SnapshotBlockPhysics.FULL_CUBE)
+				if (shortcut) for (x in 1..5) put(BlockPos(x, -1, 0), SnapshotBlockPhysics.FULL_CUBE)
+			}
+			val view = SnapshotSimulationEnvironment.synthetic(bounds, ground)
+			return restoreOrRepair(view, moves, nodes, nodes.last(), 1, {}) { stop }?.nodes
+		}
+		assertEquals(line(0, 6), restore(shortcut = true))
+		assertEquals(nodes, restore(shortcut = false))
+		assertNull(restore(shortcut = true, stop = true))
+	}
+
+	@Test
 	fun savedRouteRepairsOneBlockedSpanAndRechecksTheSuffix() {
 		val bounds = SimulationSnapshotBounds(-10, -10, -10, 78, 10, 10)
 		val moves = CoarsePlanningState.libraryFor(SimpleMoveOptions())
