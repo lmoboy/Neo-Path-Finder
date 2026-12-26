@@ -11,6 +11,7 @@ which are not part of this pathfinder-only build. They have been removed.
 - Bump the mod version to 1.1.2 for the descent fix.
 
 ### Performance
+- Benchmark first certified movement from the offline lobby spawn on fresh and learned routes.
 - Select the lowest cost verified move for each saved crossing.
 - Preserve saved crossings on other floors after local block edits.
 - Save directed chunk crossings and recheck routes between nearby starts and goals.

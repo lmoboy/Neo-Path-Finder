@@ -35,7 +35,19 @@ class CachedMapStartupTest {
 	@get:Rule val folder = TemporaryFolder()
 
 	@Test
-	fun cachedMapStartup() {
+	fun cachedMapStartup() = startup(
+		Stance(34, 202, -173), Stance(-102, 142, 112), Rotation.ZERO,
+		listOf(0.4, 0.37514).map { PlayerPhysicsProfile(it, 0.3, 0.08, 0.42, 0.6, 0.0, false, 0.6, 1.8) },
+	)
+
+	@Test
+	fun cachedLobbyStartup() = startup(
+		Stance(-49, 200, -122), Stance(-98, 142, 111), Rotation(-90.0, 0.0),
+		listOf(PlayerPhysicsProfile(0.346256, 0.3, 0.08, 0.42, 1.2, 0.6, false, 0.6, 1.8)),
+		learn = true,
+	)
+
+	private fun startup(start: Stance, goal: Stance, facing: Rotation, profiles: List<PlayerPhysicsProfile>, learn: Boolean = false) {
 		val source = System.getenv("NEOPATH_BENCHMARK_CHUNKS")
 		assumeTrue("Set NEOPATH_BENCHMARK_CHUNKS to the issue #13 chunks directory", !source.isNullOrBlank())
 		SharedConstants.tryDetectVersion()
@@ -46,25 +58,23 @@ class CachedMapStartupTest {
 			maxDropSpan = SimpleMoveOptions.FULL_DROP_SPAN, maxJumpDrop = SimpleMoveOptions.FULL_JUMP_DROP,
 		)
 		CoarsePlanningState.prewarm(options)
-		val start = Stance(34, 202, -173)
-		val goal = Stance(-102, 142, 112)
 		val bounds = SimulationSnapshotBounds(-256, 0, -320, 191, 255, 271)
 		TerrainDiskCache(folder.root.toPath(), 0, 16, 4903).use { cache ->
 			repeat(3) { run ->
 				val begin = System.nanoTime()
 				fun elapsed() = (System.nanoTime() - begin) / 1e6
-				val world = PathingWorld(bounds, CachedSource(cache), options.hazards)
+				val world = PathingWorld(bounds, CachedSource(cache, if (learn) cache.navigation else null), options.hazards)
 				val leg = CoarsePlanningState(world.snapshot, options, start, goal)
-				CoarseService(world, listOf(leg), listOf(start), 250_000).use { service ->
+				CoarseService(world, listOf(goal), { listOf(leg) }, listOf(start), 250_000, startupOptions = options).use { service ->
 					service.start()
 					fun awaitStart() = requireNotNull(service.awaitRoute(0, start, { elapsed() > 8400 }))
 					val frame = awaitStart()
 					check(frame.provisional && frame.route.goal == goal)
 					println("BENCH run=$run nodes=${frame.route.nodes.size} cost=${frame.route.lowerBoundTicks} routeMs=${elapsed()} ${world.terrainLedger()}")
-					for (speed in listOf(0.4, 0.37514)) {
+					for (profile in profiles) {
 						check(awaitStart() === frame)
-						val profile = PlayerPhysicsProfile(speed, 0.3, 0.08, 0.42, 0.6, 0.0, false, 0.6, 1.8)
-						val initial = MovementSimulationState.synthetic(profile, Vec3(34.5, 202.0, -172.5), Rotation.ZERO)
+						val simulationStart = elapsed()
+						val initial = MovementSimulationState.synthetic(profile, Vec3(start.x + 0.5, start.y.toDouble(), start.z + 0.5), facing)
 						var published = false
 						CoarseFollower(service, world, world.snapshot, 0, frame).use { follower ->
 							walkHorizon(
@@ -72,14 +82,14 @@ class CachedMapStartupTest {
 								MotionConstraints(jumpPenaltyTicks = 20.0, maxYawDegreesPerFrame = 40.0, sprintModes = listOf(false)),
 								publish = { path, _ ->
 									check(path.plan.frames.any { it.state.position.distanceToSqr(initial.position) > 0.01 })
-									println("BENCH speed=$speed certifiedMs=${elapsed()} frames=${path.plan.frames.size}")
+									println("BENCH speed=${profile.movementSpeed} certifiedMs=${elapsed()} simulationMs=${elapsed() - simulationStart} frames=${path.plan.frames.size}")
 									published = true
 								},
 								started = System.currentTimeMillis(), cancelled = { published || elapsed() > 8400 },
 								world = follower, field = follower.field, legs = follower, parallelism = 2,
 							)
 						}
-						check(published && elapsed() <= 8400) { "Certification exceeded the startup budget at speed $speed" }
+						check(published && elapsed() <= 8400) { "Certification exceeded the startup budget at speed ${profile.movementSpeed}" }
 					}
 				}
 				world.close()
@@ -125,7 +135,7 @@ class CachedMapStartupTest {
 		}
 	}
 
-	private class CachedSource(val cache: TerrainDiskCache) : TerrainSource {
+	private class CachedSource(val cache: TerrainDiskCache, override val navigation: NavigationCache? = null) : TerrainSource {
 		override fun isReadable(chunkX: Int, chunkZ: Int) = cache.hasChunk(chunkX, chunkZ)
 		override fun mayLoad(chunkX: Int, chunkZ: Int) = false
 		override fun derive(sectionKey: Long, table: BlockPhysicsTable): ImmutableSnapshotSection? {
