@@ -21,6 +21,31 @@ internal class ImmutableSnapshotSection private constructor(
 	val toggling: Boolean = palette.any { it.toggle != null }
 	val indexStorageBytes: Int get() = byteIndices?.size ?: shortIndices?.size?.times(Short.SIZE_BYTES) ?: 0
 
+	// One bit per 4x4x4 cube. A distant fence need not widen every collision
+	// query in the section. Only exact simulation needs this index.
+	private val overhangs = if (!exceeding) null else lazy(LazyThreadSafetyMode.PUBLICATION) {
+		var mask = 0L
+		for (y in 0..15) for (z in 0..15) for (x in 0..15) {
+			if (!this[x, y, z].exceedsCube) continue
+			val bit = (y shr 2) * 16 + (z shr 2) * 4 + (x shr 2)
+			mask = mask or (1L shl bit)
+		}
+		mask
+	}
+
+	/** Inclusive world coordinates clipped to this section. */
+	fun mayOverhang(minX: Int, minY: Int, minZ: Int, maxX: Int, maxY: Int, maxZ: Int): Boolean {
+		val bits = overhangs?.value ?: return false
+		val left = (minX and 15) shr 2
+		val right = (maxX and 15) shr 2
+		val columns = (15 shl left) and (15 shr (3 - right))
+		for (y in (minY shr 2)..(maxY shr 2)) for (z in (minZ shr 2)..(maxZ shr 2)) {
+			val row = (y and 3) * 16 + (z and 3) * 4
+			if ((bits ushr row).toInt() and columns != 0) return true
+		}
+		return false
+	}
+
 	operator fun get(x: Int, y: Int, z: Int): SnapshotBlockPhysics = cell(localIndex(x, y, z))
 
 	fun with(x: Int, y: Int, z: Int, physics: SnapshotBlockPhysics): ImmutableSnapshotSection {

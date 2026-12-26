@@ -301,6 +301,34 @@ class SnapshotSimulationEnvironment internal constructor(
 			if (block.intersectsCollisionBox(query, pos.x, pos.y, pos.z)) action(pos, block.collisionShape)
 		}
 
+	private fun containedShapes(
+		sections: PinnedSections, maxMargins: Int,
+		x0: Int, y0: Int, z0: Int, x1: Int, y1: Int, z1: Int,
+	): Boolean {
+		if (onRead != null || !bounds.contains(x0, y0, z0) || !bounds.contains(x1, y1, z1)) return false
+		for (sy in (y0 shr 4)..(y1 shr 4)) for (sz in (z0 shr 4)..(z1 shr 4)) for (sx in (x0 shr 4)..(x1 shr 4)) {
+			val x = sx shl 4
+			val y = sy shl 4
+			val z = sz shl 4
+			val left = maxOf(x, x0)
+			val bottom = maxOf(y, y0)
+			val front = maxOf(z, z0)
+			val right = minOf(x + 15, x1)
+			val top = minOf(y + 15, y1)
+			val back = minOf(z + 15, z1)
+			// Shape queries omit diagonal margins. Never load a skipped section.
+			if (maxMargins == 1) {
+				var margins = if (left == right) 1 else 0
+				if (bottom == top) margins++
+				if (front == back) margins++
+				if (margins > 1) continue
+			}
+			val section = sections.at(SectionPos.asLong(sx, sy, sz)) ?: return false
+			if (section.mayOverhang(left, bottom, front, right, top, back)) return false
+		}
+		return true
+	}
+
 	private inline fun forEachNearBlock(query: AABB, maxMargins: Int, action: (BlockPos, Int, SnapshotBlockPhysics) -> Unit) {
 		val sections = PinnedSections(store)
 		val minX = Mth.floor(query.minX - Vanilla.COLLISION_EPSILON)
@@ -310,6 +338,13 @@ class SnapshotSimulationEnvironment internal constructor(
 		val minZ = Mth.floor(query.minZ - Vanilla.COLLISION_EPSILON)
 		val maxZ = Mth.floor(query.maxZ + Vanilla.COLLISION_EPSILON)
 		val pos = BlockPos.MutableBlockPos()
+		if (containedShapes(sections, maxMargins, minX - 1, minY - 1, minZ - 1, maxX + 1, maxY + 1, maxZ + 1)) {
+			for (y in minY..maxY) for (z in minZ..maxZ) for (x in minX..maxX) {
+				pos.set(x, y, z)
+				action(pos, 0, exactBlock(pos, sections::at))
+			}
+			return
+		}
 		for (y in minY - 1..maxY + 1) {
 			// A collision halo below the build floor cannot contribute a shape.
 			if (y < minY && y < bounds.minY) continue
