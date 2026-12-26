@@ -2,6 +2,7 @@ package com.nekiplay.neopathfinder.pathing.session
 
 import com.nekiplay.neopathfinder.pathing.actions.SimpleMoveOptions
 import com.nekiplay.neopathfinder.pathing.core.Stance
+import com.nekiplay.neopathfinder.pathing.coarse.CoarsePlanningState
 import com.nekiplay.neopathfinder.pathing.coarse.SpeedClass
 import com.nekiplay.neopathfinder.pathing.world.store.NavigationCache
 import com.nekiplay.neopathfinder.pathing.world.streaming.FlatSource
@@ -51,6 +52,31 @@ class StartupRetryTest {
 		} finally {
 			service.close()
 			release.countDown()
+		}
+	}
+
+	@Test
+	fun parkedGraphResumesFromNewStartWithPendingTerrain() {
+		val world = FlatSource().world()
+		val options = SimpleMoveOptions()
+		val state = CoarsePlanningState(world.snapshot, options, nodes.first(), nodes.last())
+		val service = CoarseService(world, listOf(state), listOf(nodes.first()), 250_000)
+		try {
+			service.park()
+			service.start()
+			world.onChunkLoaded(1, 0)
+			assertTrue(world.revision > 0)
+			service.retarget(0, nodes[48])
+			assertNull(service.awaitFrame(0, 200))
+			assertEquals(nodes.last(), state.goal)
+			service.resume(nodes[12])
+			val frame = requireNotNull(service.awaitFrame(0, 5000))
+			assertEquals(nodes[12], frame.start)
+			assertEquals(nodes[48], frame.route.goal)
+			assertEquals(world.revision, frame.route.snapshotRevision)
+		} finally {
+			service.close()
+			world.close()
 		}
 	}
 

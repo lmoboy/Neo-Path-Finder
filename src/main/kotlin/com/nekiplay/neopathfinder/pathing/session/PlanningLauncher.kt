@@ -134,6 +134,7 @@ internal class PlanningLauncher(private val walk: PathingSession) {
 			walk.journey?.cancel()
 			PlanningJourney.open(preparation, player, walk.startedNanos).also { walk.journey = it }
 		}
+		currentJourney.coarse.resume(preparation.start)
 		val cached = if (walk.rehearsal == null) currentJourney.cachedPlan(preparation) else null
 		if (cached != null && with(walk.alignment) { startDrift(cached) <= AlignmentController.START_DRIFT_TOLERANCE }) {
 			val path = cached.copy(planMillis = System.currentTimeMillis() - preparation.startedMillis, publicationSequence = 1)

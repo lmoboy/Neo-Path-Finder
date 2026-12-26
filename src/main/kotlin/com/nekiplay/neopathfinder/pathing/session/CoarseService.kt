@@ -100,6 +100,9 @@ internal class CoarseService(
 	@Volatile
 	private var closed = false
 
+	@Volatile
+	private var parked = false
+
 	private class InitialLookup(val start: Stance, val goal: Stance)
 
 	@Volatile
@@ -140,6 +143,19 @@ internal class CoarseService(
 		closed = true
 		events?.close()
 		lock.withLock { published.signalAll() }
+	}
+
+	// World events keep accumulating in the subscription. Drain them before
+	// the next repair, once the new command has supplied its actual start.
+	fun park() = lock.withLock {
+		parked = true
+	}
+
+	fun resume(start: Stance) = lock.withLock {
+		if (!parked || closed) return@withLock
+		request = Request(0, start, SpeedClass.STOPPED, waiting = true)
+		parked = false
+		published.signalAll()
 	}
 
 	fun follow(leg: Int, stance: Stance, speed: SpeedClass, waiting: Boolean = false) = lock.withLock {
@@ -333,7 +349,7 @@ internal class CoarseService(
 	fun failure(leg: Int, start: Stance): String? = lock.withLock { failures[leg]?.takeIf { it.start == start }?.reason }
 
 	fun settle() {
-		while (!closed) if (!advance()) return
+		while (!closed && !parked) if (!advance()) return
 	}
 
 	private fun hopeless(leg: Int, start: Stance): Boolean = lock.withLock { failures[leg]?.start == start }
@@ -414,6 +430,10 @@ internal class CoarseService(
 			Thread.currentThread().priority = PLANNER_THREAD_PRIORITY
 			build()
 			while (!closed) {
+				lock.withLock {
+					while (parked && !closed) published.await()
+					if (closed) return
+				}
 				val began = System.nanoTime()
 				val worked = advance()
 				if (!worked) awaitWork()
@@ -522,14 +542,14 @@ internal class CoarseService(
 	private fun searchChunks(leg: Int, planner: CoarsePlanner, start: Stance, goal: Stance): CoarseRoutePlan? {
 		val deadline = System.nanoTime() + 25_000_000L
 		val search = ChunkRoutes(planner)
-		val stop = { closed || System.nanoTime() >= deadline }
+		val stop = { closed || parked || System.nanoTime() >= deadline }
 		val known = if (leg == 0 && startupOptions != null) null else world?.navigation?.find(start, goal, approach = true, cancelled = stop)
 		if (known != null) search.restore(known, revision, stop)?.let { return it }
 		// Workers scan the direct corridor while the coarse thread evaluates
 		// chunk crossings. Only use completed bands from this live world.
 		val source = world
 		val corridor = if (source != null && planner.view === source.snapshot && source.revision == revision)
-			ChunkCorridor.start(source, start, goal) { closed || this.goal(leg) != goal }
+			ChunkCorridor.start(source, start, goal) { closed || parked || this.goal(leg) != goal }
 		else null
 		try {
 			return search.find(start, revision, stop) ?: corridor?.route(start, goal, planner.moves, revision)
@@ -547,13 +567,14 @@ internal class CoarseService(
 		// follower updates must leave the background field free to converge.
 		var interrupted = false
 		fun obsolete(): Boolean {
-			if (!interrupted) interrupted = closed || lock.withLock {
+			if (!interrupted) interrupted = closed || parked || lock.withLock {
 				val wanted = request
 				goals[leg] != goal || wanted != null && wanted.waiting && wanted.leg == leg && wanted.stance != start
 			}
 			if (interrupted) dirty[leg] = true
 			return interrupted
 		}
+		if (obsolete()) return
 		backlogs[leg] = timings.measure("sync") { planner.continueSync(SYNC_SLICE_STANCES, near = start) }
 		if (backlogs[leg]) dirty[leg] = true
 		if (obsolete()) return
@@ -631,7 +652,7 @@ internal class CoarseService(
 		anchorCount: Int, provisional: Boolean, valid: () -> Boolean = { true },
 	): Frame? {
 		val frame = lock.withLock {
-			if (closed || goal != goals[leg] || !valid()) return null
+			if (closed || parked || goal != goals[leg] || !valid()) return null
 			val current = frames[leg]
 			if (provisional && current?.start == start && (!current.provisional || current.route.goal == goal || route.goal != goal)) return null
 			val wanted = request?.takeIf { it.leg == leg }?.stance

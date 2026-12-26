@@ -52,6 +52,7 @@ object PathingManager : Manager<PathingRequest>(0) {
 
 	internal fun park(journey: PlanningJourney) {
 		parked?.cancel()
+		journey.coarse.park()
 		parked = journey
 		parkedAt = System.currentTimeMillis()
 	}
