@@ -5,6 +5,9 @@ import com.nekiplay.neopathfinder.pathing.core.Stance
 import com.nekiplay.neopathfinder.pathing.world.store.NavigationCache
 import com.nekiplay.neopathfinder.pathing.world.streaming.FlatSource
 import com.nekiplay.neopathfinder.pathing.world.snapshot.BlockPhysicsTable
+import com.nekiplay.neopathfinder.pathing.world.snapshot.ImmutableSnapshotSection
+import com.nekiplay.neopathfinder.pathing.world.snapshot.SnapshotBlockPhysics
+import net.minecraft.core.SectionPos
 import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
@@ -16,10 +19,19 @@ class StartupRetryTest {
 	@get:Rule val folder = TemporaryFolder()
 	private val nodes = List(81) { Stance(it, 0, 0) }
 
-	private fun blockedGraph(onRead: () -> Unit = {}, check: (CoarseService, NavigationCache) -> Unit) {
+	private fun blockedGraph(
+		onRead: () -> Unit = {},
+		goalBlocked: Boolean? = null,
+		check: (CoarseService, NavigationCache) -> Unit,
+	) {
 		val source = object : FlatSource() {
-			override fun derive(sectionKey: Long, table: BlockPhysicsTable) =
-				super.derive(sectionKey, table).also { onRead() }
+			override fun derive(sectionKey: Long, table: BlockPhysicsTable): ImmutableSnapshotSection? {
+				onRead()
+				if (goalBlocked != null && SectionPos.x(sectionKey) == nodes.last().x shr 4) {
+					return if (goalBlocked) ImmutableSnapshotSection.uniform(SnapshotBlockPhysics.FULL_CUBE) else null
+				}
+				return super.derive(sectionKey, table)
+			}
 			override val navigation = NavigationCache(folder.root.toPath().resolve("navigation.bin"))
 		}
 		val building = CountDownLatch(1)
@@ -63,6 +75,20 @@ class StartupRetryTest {
 			assertNull(service.awaitRoute(0, nodes.first(), { cancelled.get() || System.nanoTime() > deadline }))
 			assertTrue(cancelled.get())
 			assertNull(service.frame(0))
+		}
+	}
+
+	@Test
+	fun missingOrSolidGoalCannotBeRecoveredFromAHint() {
+		for (blocked in listOf(false, true)) {
+			val reads = java.util.concurrent.atomic.AtomicInteger()
+			blockedGraph(onRead = { reads.incrementAndGet() }, goalBlocked = blocked) { service, navigation ->
+				navigation.remember(nodes)
+				val deadline = System.nanoTime() + 800_000_000L
+				assertNull(service.awaitRoute(0, nodes.first(), { System.nanoTime() >= deadline }))
+				assertTrue(reads.get() > 0)
+				assertNull(service.frame(0))
+			}
 		}
 	}
 
