@@ -278,7 +278,7 @@ internal class ExecutionDriver(private val walk: PathingSession) {
 		if (!pushedByEntity()) return false
 		val bridge = rebased(path, if (afterInput) frame + 1 else frame, observed, world.terrainSnapshot, world.revision) ?: return false
 		walk.launcher.cancel()
-		walk.replay = Replay(bridge, TrajectoryExecutionCursor(bridge.plan), bridged = true)
+		walk.replay = Replay(bridge, TrajectoryExecutionCursor(bridge.plan, 0, world.terrainSnapshot), bridged = true)
 		walk.telemetry.published = bridge
 		walk.telemetry.countPush()
 		LOG.debug("Pushed off frame {} ({}); replaying the remaining {} frames from the pushed state", frame, deviation, bridge.plan.tape.frameCount)

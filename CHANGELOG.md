@@ -64,6 +64,7 @@ which are not part of this pathfinder-only build. They have been removed.
 - Keep up to 256 recent chunks in memory per terrain cache.
 
 ### Fixes
+- Keep replaying across tiny airborne column changes when both movement samples and feet are in known air.
 - Refresh incomplete routes from a changed start when the goal becomes visible.
 - Match 26.2 landing speed on slime and beds and prevent rebounds at rest.
 - Ignore stale client chunk slots after teleport so they cannot hide cached terrain.

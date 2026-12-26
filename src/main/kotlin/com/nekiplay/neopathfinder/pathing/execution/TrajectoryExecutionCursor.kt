@@ -6,6 +6,8 @@ import com.nekiplay.neopathfinder.pathing.physics.MovementSimulationState
 import com.nekiplay.neopathfinder.pathing.physics.PlayerPhysicsProfile
 import com.nekiplay.neopathfinder.pathing.physics.Vanilla
 import com.nekiplay.neopathfinder.pathing.search.TrajectoryPlan
+import com.nekiplay.neopathfinder.pathing.world.snapshot.SnapshotBlockPhysics
+import com.nekiplay.neopathfinder.pathing.world.snapshot.SnapshotSimulationEnvironment
 import com.nekiplay.neopathfinder.pathing.world.streaming.WorldMutation
 import net.minecraft.core.BlockPos
 import kotlin.math.abs
@@ -39,10 +41,13 @@ sealed interface ExecutionObservationResult {
 	data class Rejected(val frame: Int, val deviation: ExecutionDeviation) : ExecutionObservationResult
 }
 
-class TrajectoryExecutionCursor(
+class TrajectoryExecutionCursor internal constructor(
 	val plan: TrajectoryPlan,
-	startFrame: Int = 0,
+	startFrame: Int,
+	private val terrain: SnapshotSimulationEnvironment?,
 ) {
+	constructor(plan: TrajectoryPlan, startFrame: Int = 0) : this(plan, startFrame, null)
+
 	var nextFrame: Int = startFrame
 		private set
 
@@ -152,13 +157,25 @@ class TrajectoryExecutionCursor(
 	private fun airborneBoundary(expected: MovementSimulationState, actual: MovementSimulationState): Boolean {
 		if (expected.onGround || actual.onGround || expected.touchingWater || actual.touchingWater ||
 			expected.supportingBlockPos != null || actual.supportingBlockPos != null ||
-			expected.velocityAffectingPos.y != actual.velocityAffectingPos.y ||
-			expected.position.distanceToSqr(actual.position) > POSITION_TOLERANCE * POSITION_TOLERANCE
+			expected.velocityAffectingPos.y != actual.velocityAffectingPos.y
 		) return false
+		val distanceSquared = expected.position.distanceToSqr(actual.position)
+		if (distanceSquared > AIR_BOUNDARY_LIMIT * AIR_BOUNDARY_LIMIT) return false
 		fun matches(state: MovementSimulationState) = state.velocityAffectingPos == BlockPos.containing(
 			state.position.x, state.position.y - Vanilla.VELOCITY_AFFECTING_POS_OFFSET, state.position.z,
 		)
-		return matches(expected) && matches(actual)
+		if (!matches(expected) || !matches(actual)) return false
+		if (distanceSquared <= POSITION_TOLERANCE * POSITION_TOLERANCE) return true
+
+		// Accumulated drift on a long tape can cross a column in midair.
+		// Keep the tighter limit unless both columns have known, plain air
+		// at the feet and at the movement sample. Never load a chunk here.
+		val view = terrain ?: return false
+		fun air(pos: BlockPos) = pos in view.bounds &&
+			view.installedBlock(pos.x, pos.y, pos.z) == SnapshotBlockPhysics.AIR
+		fun clear(state: MovementSimulationState) =
+			air(state.velocityAffectingPos) && air(BlockPos.containing(state.position))
+		return clear(expected) && clear(actual)
 	}
 
 	private fun keepsSprintKey(input: MovementSimulationInput, state: MovementSimulationState): Boolean =
@@ -206,6 +223,7 @@ class TrajectoryExecutionCursor(
 
 	private companion object {
 		const val POSITION_TOLERANCE = 5e-4
+		const val AIR_BOUNDARY_LIMIT = 0.003
 		const val POSITION_TOLERANCE_PER_FRAME = 1e-4
 		const val VELOCITY_TOLERANCE = 5e-4
 		const val ROTATION_TOLERANCE_DEGREES = 1e-3

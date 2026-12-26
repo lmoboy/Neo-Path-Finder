@@ -9,6 +9,7 @@ import com.nekiplay.neopathfinder.pathing.execution.TrajectoryExecutionCursor
 import com.nekiplay.neopathfinder.pathing.physics.MovementSimulationInput
 import com.nekiplay.neopathfinder.pathing.physics.MovementSimulationState
 import com.nekiplay.neopathfinder.pathing.physics.PlayerPhysicsProfile
+import com.nekiplay.neopathfinder.pathing.rollout.SimulatedTrajectoryFrame
 import com.nekiplay.neopathfinder.pathing.rollout.TrajectoryRolloutEngine
 import com.nekiplay.neopathfinder.pathing.search.TrajectoryPlan
 import com.nekiplay.neopathfinder.pathing.world.snapshot.SimulationSnapshotBounds
@@ -57,6 +58,37 @@ class StepHeightReplayTest {
 		assertTrue(observe(fall, 0.0) is ExecutionObservationResult.Rejected)
 		assertTrue(observe(fall, 0.001) is ExecutionObservationResult.Rejected)
 		assertTrue(observe(0, 0.0004) is ExecutionObservationResult.Rejected)
+	}
+
+	@Test
+	fun frame302CrossesAnAirColumnWithoutRestartingTheTape() {
+		val rotation = Rotation(174.676, 0.0)
+		val expected = MovementSimulationState.synthetic(raised, Vec3(-73.0009, 160.1537, -30.9062), rotation,
+			Vec3(0.2722, -0.0471, -0.3464), onGround = false, isSprinting = true)
+		val live = MovementSimulationState.synthetic(raised, Vec3(-72.9985, 160.1537, -30.9055), rotation,
+			Vec3(0.2723, -0.0471, -0.3464), onGround = false, isSprinting = true)
+		val idle = MovementSimulationState.synthetic(raised, Vec3(-72.5, 160.0, -31.5), rotation)
+		val tape = InputTape(List(320) { MovementSimulationInput(forward = if (it == 302) 1.0 else 0.0) })
+		val frames = List(tape.frameCount) { SimulatedTrajectoryFrame(it, tape[it], if (it == 302) expected else idle) }
+		val plan = TrajectoryPlan(0L, raised, idle, List(tape.frameCount) { emptySet() }, tape, frames, emptyList())
+		val bounds = SimulationSnapshotBounds(-96, 144, -48, -49, 175, -17)
+		val air = SnapshotSimulationEnvironment.synthetic(bounds, emptyMap())
+		fun observe(world: SnapshotSimulationEnvironment?, state: MovementSimulationState): ExecutionObservationResult {
+			val cursor = TrajectoryExecutionCursor(plan, 302, world)
+			assertTrue(cursor.nextInput(idle) is ExecutionInputResult.Apply)
+			val result = cursor.observeAfterTick(state)
+			if (result == ExecutionObservationResult.Accepted) assertTrue(cursor.nextInput(state) is ExecutionInputResult.Apply)
+			return result
+		}
+		assertEquals(ExecutionObservationResult.Accepted, observe(air, live))
+		assertTrue(observe(null, live) is ExecutionObservationResult.Rejected)
+		for (y in 159..160) {
+			val solid = SnapshotSimulationEnvironment.synthetic(bounds, mapOf(BlockPos(-73, y, -31) to SnapshotBlockPhysics.FULL_CUBE))
+			assertTrue(observe(solid, live) is ExecutionObservationResult.Rejected)
+		}
+		assertTrue(observe(air, live.copy(touchingWater = true)) is ExecutionObservationResult.Rejected)
+		assertTrue(observe(air, live.copy(position = live.position.add(0.01, 0.0, 0.0),
+			boundingBox = live.boundingBox.move(0.01, 0.0, 0.0))) is ExecutionObservationResult.Rejected)
 	}
 
 	@Test

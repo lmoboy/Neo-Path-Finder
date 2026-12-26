@@ -162,7 +162,7 @@ internal class TapeAdmission(private val walk: PathingSession) {
 
 	private fun replay(path: PublishedPath, frame: Int) {
 		walk.telemetry.published = path
-		walk.replay = Replay(path, TrajectoryExecutionCursor(path.plan, frame))
+		walk.replay = Replay(path, TrajectoryExecutionCursor(path.plan, frame, walk.journey?.world?.terrainSnapshot))
 		walk.launcher.current?.adopt(frame, path.publicationSequence.toLong())
 	}
 
