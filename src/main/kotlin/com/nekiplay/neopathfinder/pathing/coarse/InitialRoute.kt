@@ -4,6 +4,7 @@ import com.nekiplay.neopathfinder.pathing.actions.CoarseEdge
 import com.nekiplay.neopathfinder.pathing.actions.MotionTemplate
 import com.nekiplay.neopathfinder.pathing.core.MovementId
 import com.nekiplay.neopathfinder.pathing.core.Stance
+import com.nekiplay.neopathfinder.pathing.world.CoarseVoxelView
 import com.nekiplay.neopathfinder.pathing.world.canStandAt
 import java.util.PriorityQueue
 import kotlin.math.abs
@@ -11,10 +12,18 @@ import kotlin.math.hypot
 
 /** A bounded forward search for immediate guidance while the reverse field is incomplete. */
 internal fun CoarsePlanner.initialRoute(start: Stance, revision: Long, cancelled: () -> Boolean): CoarseRoutePlan? {
-	val goal = goalStance
+	return forwardRoute(view, moves, start, goalStance, revision, cancelled = cancelled)
+}
+
+// Uses an independent cursor and queue. No access to mutable D* state.
+internal fun forwardRoute(
+	view: CoarseVoxelView, moves: SimpleMoveLibrary, start: Stance, goal: Stance, revision: Long,
+	local: Boolean = false, cancelled: () -> Boolean,
+): CoarseRoutePlan? {
+	val distance = maxOf(abs(start.x - goal.x), abs(start.z - goal.z))
+	if (distance !in (if (local) 1..16 else 48..1024) || !view.isKnown(goal.x, goal.y, goal.z)) return null
+	val limit = if (local) 256 else 12_000
 	val terrain = view.cursor()
-	if (maxOf(abs(start.x - goal.x), abs(start.z - goal.z)) !in 48..1024 ||
-		!view.isKnown(goal.x, goal.y, goal.z)) return null
 	class Step(val at: Stance, val via: CoarseEdge?, val parent: Step?, val cost: Double)
 	class Candidate(val at: Stance, val prefix: Step, val template: MotionTemplate?, val priority: Double)
 	val queue = PriorityQueue<Candidate>(compareBy { it.priority })
@@ -32,7 +41,7 @@ internal fun CoarsePlanner.initialRoute(start: Stance, revision: Long, cancelled
 		}
 	}
 	queue.add(Candidate(start, Step(start, null, null, 0.0), null, 0.0))
-	while (closed.size < 12_000) {
+	while (closed.size < limit) {
 		if (cancelled()) return null
 		if (!corridor.unrestricted && (queue.isEmpty() || closed.size >= corridor.limit)) {
 			corridor.widen()

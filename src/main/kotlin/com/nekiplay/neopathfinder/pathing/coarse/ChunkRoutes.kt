@@ -10,6 +10,7 @@ import java.util.PriorityQueue
 import java.util.concurrent.ExecutionException
 import java.util.concurrent.Future
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
 import java.util.concurrent.locks.LockSupport
 import kotlin.math.abs
 
@@ -95,15 +96,48 @@ internal class ChunkRoutes(private val planner: CoarsePlanner) {
 	}
 }
 
+internal data class RejectedTransition(val index: Int, val reason: String)
+
+/** Only the first failed span gets a bounded detour. Revalidate the entire
+ * resulting route, including both joins, before offering it to the follower. */
+internal fun restoreOrRepair(
+	view: CoarseVoxelView, moves: SimpleMoveLibrary, nodes: List<Stance>, goal: Stance, revision: Long,
+	report: (String) -> Unit, cancelled: () -> Boolean,
+): CoarseRoutePlan? {
+	val first = AtomicReference<RejectedTransition>()
+	val route = restoreGuidance(view, moves, nodes, goal, revision, parallel = true,
+		rejected = { first.compareAndSet(null, it) }, cancelled = cancelled)
+	if (route != null || cancelled()) return route
+	val failure = first.get() ?: return null
+	val i = failure.index
+	report("edge=$i from=${nodes[i - 1]} to=${nodes[i]} reason=${failure.reason}")
+	if (failure.reason == "unknown terrain" || i >= nodes.lastIndex) return null
+	val left = maxOf(0, i - 2)
+	val right = minOf(nodes.lastIndex, i + 3)
+	val detour = forwardRoute(view, moves, nodes[left], nodes[right], revision, local = true, cancelled = cancelled)
+		?: return null
+	val repaired = nodes.take(left) + detour.nodes + nodes.drop(right + 1)
+	if (repaired == nodes || repaired.size > 1025) return null
+	val checked = restoreGuidance(view, moves, repaired, goal, revision, parallel = true, cancelled = cancelled)
+	if (checked != null) report("repaired span=$left..$right steps=${detour.edges.size}")
+	return checked
+}
+
 /** Recheck each learned transition with the current terrain and allowed moves. */
 internal fun restoreGuidance(
 	view: CoarseVoxelView, moves: SimpleMoveLibrary, nodes: List<Stance>, goal: Stance,
-	revision: Long, parallel: Boolean = false, cancelled: () -> Boolean,
+	revision: Long, parallel: Boolean = false, rejected: ((RejectedTransition) -> Unit)? = null,
+	cancelled: () -> Boolean,
 ): CoarseRoutePlan? {
 	if (nodes.size !in 2..1025 || nodes.last() != goal || cancelled()) return null
 	val offsets = moves.templates.groupBy { Stance(it.dx, it.dy, it.dz) }
 	val edges = arrayOfNulls<CoarseEdge>(nodes.size - 1)
 	val stopped = AtomicBoolean()
+
+	fun reject(index: Int, reason: String): Boolean {
+		rejected?.invoke(RejectedTransition(index, reason))
+		return false
+	}
 
 	fun validate(indices: Iterable<Int>): Boolean {
 		val terrain = view.cursor()
@@ -111,9 +145,9 @@ internal fun restoreGuidance(
 			if (stopped.get() || cancelled()) return false
 			val at = nodes[i - 1]
 			val to = nodes[i]
-			if (!view.isKnown(at.x, at.y, at.z) || !view.isKnown(to.x, to.y, to.z) ||
-				view.entityAt(to.x, to.y, to.z)) return false
-			val group = offsets[Stance(to.x - at.x, to.y - at.y, to.z - at.z)] ?: return false
+			if (!view.isKnown(at.x, at.y, at.z) || !view.isKnown(to.x, to.y, to.z)) return reject(i, "unknown terrain")
+			if (view.entityAt(to.x, to.y, to.z)) return reject(i, "occupied")
+			val group = offsets[Stance(to.x - at.x, to.y - at.y, to.z - at.z)] ?: return reject(i, "unsupported offset")
 			var best: CoarseEdge? = null
 			for (step in group) {
 				val limit = best?.lowerBoundTicks ?: Double.POSITIVE_INFINITY
@@ -125,7 +159,7 @@ internal fun restoreGuidance(
 				} ?: continue
 				if (edge.to == to && edge.standingStart && edge.flips.isEmpty() && edge.lowerBoundTicks < limit) best = edge
 			}
-			edges[i - 1] = best ?: return false
+			edges[i - 1] = best ?: return reject(i, "no valid move")
 		}
 		return true
 	}

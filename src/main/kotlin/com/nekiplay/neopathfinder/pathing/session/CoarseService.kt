@@ -5,7 +5,7 @@ import com.lambda.Lambda
 import com.nekiplay.neopathfinder.pathing.coarse.approachRoute
 import com.nekiplay.neopathfinder.pathing.coarse.canWalkOntoRoute
 import com.nekiplay.neopathfinder.pathing.coarse.initialRoute
-import com.nekiplay.neopathfinder.pathing.coarse.restoreGuidance
+import com.nekiplay.neopathfinder.pathing.coarse.restoreOrRepair
 import com.nekiplay.neopathfinder.pathing.coarse.ChunkCorridor
 import com.nekiplay.neopathfinder.pathing.coarse.ChunkRoutes
 import com.nekiplay.neopathfinder.pathing.coarse.straightWalk
@@ -227,6 +227,37 @@ internal class CoarseService(
 
 	private fun hopeless(leg: Int, start: Stance): Boolean = lock.withLock { failures[leg]?.start == start }
 
+	private fun restoreSaved(
+		source: PathingWorld, library: SimpleMoveLibrary, start: Stance, goal: Stance, cancelled: () -> Boolean,
+	): CoarseRoutePlan? {
+		val navigation = source.navigation ?: return null
+		val began = System.nanoTime()
+		val deadline = began + RESTORE_BUDGET_NANOS
+		val nodes = navigation.find(start, goal, approach = true) { cancelled() || System.nanoTime() >= deadline }
+		if (nodes == null) {
+			LOG.info("Saved route {} -> {} unavailable: {}", start, goal,
+				if (System.nanoTime() >= deadline) "lookup timeout" else "no matching route")
+			return null
+		}
+		val version = source.revision
+		val journal = source.snapshot.journal?.version
+		val obstacles = source.obstacleCells
+		fun changed() = source.snapshot.journal?.version != journal || source.obstacleCells !== obstacles
+		val route = restoreOrRepair(source.snapshot, library, nodes, goal, version,
+			report = { LOG.info("Saved route {} -> {}: {}", start, goal, it) },
+		) { cancelled() || System.nanoTime() >= deadline || changed() }
+		val reason = when {
+			cancelled() -> "cancelled"
+			source.obstacleCells !== obstacles -> "obstacles changed"
+			changed() || source.revision != version -> "terrain changed"
+			System.nanoTime() >= deadline -> "validation timeout"
+			route == null -> "validation failed"
+			else -> return route
+		}
+		LOG.info("Saved route {} -> {} rejected after {} ms: {}", start, goal, (System.nanoTime() - began) / 1e6, reason)
+		return null
+	}
+
 	// Full graph construction can wait on client-thread terrain flags. The
 	// approach only needs the snapshot and movement library.
 	private fun publishApproach() {
@@ -235,29 +266,15 @@ internal class CoarseService(
 		val start = starts.first()
 		val goal = goal(0)
 		val began = System.nanoTime()
-		val known = source.navigation?.find(start, goal, approach = true) {
-			closed || System.nanoTime() - began >= RESTORE_BUDGET_NANOS
-		}
-		if (known == null && !elevated(start, goal)) return
 		val library = CoarsePlanningState.libraryFor(options)
-		// Give a bounded recheck its own budget. A client stall while acquiring
-		// snapshots must not consume the entire fallback search allowance.
-		val terrainVersion = source.snapshot.journal?.version
-		val obstacles = source.obstacleCells
-		val restored = known?.let { nodes ->
-			val version = source.revision
-			restoreGuidance(source.snapshot, library, nodes, goal, version, parallel = true) {
-				closed || System.nanoTime() - began >= RESTORE_BUDGET_NANOS ||
-					source.snapshot.journal?.version != terrainVersion || source.obstacleCells !== obstacles
-			}
-		}
+		val restored = restoreSaved(source, library, start, goal) { closed || goal(0) != goal }
+		if (closed || goal(0) != goal) return
 		val route = restored ?: if (elevated(start, goal)) {
 			val searchStart = System.nanoTime()
 			approachRoute(source.snapshot, library, start, goal, source.revision) {
 				closed || System.nanoTime() - searchStart >= APPROACH_BUDGET_NANOS
 			} ?: return
 		} else return
-		if (restored != null && (source.snapshot.journal?.version != terrainVersion || source.obstacleCells !== obstacles)) return
 		if (!closed && goal == goal(0) && source.revision == route.snapshotRevision) {
 			offer(0, Frame(++sequence, start, goal, route, route.walkLabels(), 0, System.nanoTime(), provisional = true))
 			if (restored == null) source.navigation?.remember(route.nodes)

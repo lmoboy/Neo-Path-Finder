@@ -3,6 +3,7 @@ package com.nekiplay.neopathfinder.pathing.world.store
 import com.nekiplay.neopathfinder.pathing.actions.SimpleMoveOptions
 import com.nekiplay.neopathfinder.pathing.coarse.CoarsePlanningState
 import com.nekiplay.neopathfinder.pathing.coarse.restoreGuidance
+import com.nekiplay.neopathfinder.pathing.coarse.restoreOrRepair
 import com.nekiplay.neopathfinder.pathing.core.PathingChunk
 import com.nekiplay.neopathfinder.pathing.core.Stance
 import com.nekiplay.neopathfinder.pathing.core.VoxelPos
@@ -20,6 +21,29 @@ class NavigationCacheTest {
 	@get:Rule val folder = TemporaryFolder()
 	private val file get() = folder.root.toPath().resolve("navigation.bin")
 	private fun line(a: Int, b: Int) = (a..b).map { Stance(it, 0, 0) }
+
+	@Test
+	fun savedRouteRepairsOneBlockedSpanAndRechecksTheSuffix() {
+		val bounds = SimulationSnapshotBounds(-10, -10, -10, 78, 10, 10)
+		val moves = CoarsePlanningState.libraryFor(SimpleMoveOptions())
+		val nodes = line(0, 64)
+		fun repair(vararg walls: Int, stop: Boolean = false): List<Stance>? {
+			val ground = buildMap {
+				for (x in -4..69) for (z in -5..5) put(BlockPos(x, -1, z), SnapshotBlockPhysics.FULL_CUBE)
+				for (x in walls) for (y in 0..2) put(BlockPos(x, y, 0), SnapshotBlockPhysics.FULL_CUBE)
+			}
+			val view = SnapshotSimulationEnvironment.synthetic(bounds, ground)
+			return restoreOrRepair(view, moves, nodes, nodes.last(), 1, {}) { stop }?.nodes
+		}
+		val repaired = requireNotNull(repair(32))
+		assertEquals(nodes.take(29), repaired.take(29))
+		assertEquals(nodes.takeLast(28), repaired.takeLast(28))
+		assertFalse(nodes[32] in repaired)
+		assertTrue(repaired.any { it.z != 0 })
+		assertNull(repair(32, 54))
+		assertNull(repair(64))
+		assertNull(repair(32, stop = true))
+	}
 
 	@Test
 	fun reopenJoinsIntersectionsAndPreservesDirection() {
