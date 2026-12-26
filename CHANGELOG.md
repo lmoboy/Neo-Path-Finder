@@ -16,6 +16,7 @@ which are not part of this pathfinder-only build. They have been removed.
 - Bump the mod version to 1.1.2 for the descent fix.
 
 ### Performance
+- Track footing and expanded cells by packed block position during forward search.
 - Reuse identical support and clearance checks across neighboring positions on partial blocks.
 - Search beyond narrow corridors on steep climbs and verify longer drops above the goal.
 - Check for a shorter local walk before validating a long saved detour between nearby endpoints.

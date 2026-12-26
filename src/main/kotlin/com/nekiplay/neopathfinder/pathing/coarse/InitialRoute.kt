@@ -6,9 +6,15 @@ import com.nekiplay.neopathfinder.pathing.core.MovementId
 import com.nekiplay.neopathfinder.pathing.core.Stance
 import com.nekiplay.neopathfinder.pathing.world.CoarseVoxelView
 import com.nekiplay.neopathfinder.pathing.world.canStandAt
+import it.unimi.dsi.fastutil.longs.Long2ByteOpenHashMap
+import net.minecraft.core.BlockPos
 import java.util.PriorityQueue
 import kotlin.math.abs
 import kotlin.math.hypot
+
+private const val BLOCKED: Byte = 1
+private const val STANDABLE: Byte = 2
+private const val CLOSED: Byte = 3
 
 /** A bounded forward search for immediate guidance while the reverse field is incomplete. */
 internal fun CoarsePlanner.initialRoute(start: Stance, revision: Long, cancelled: () -> Boolean): CoarseRoutePlan? {
@@ -33,10 +39,10 @@ internal fun forwardRoute(
 	// Limit each band even if the frontier never empties along a blocked wall.
 	val deferred = ArrayList<Candidate>()
 	val corridor = if (climb) null else ForwardCorridor(start, goal)
-	val closed = HashSet<Stance>()
-	val footing = if (climb) HashMap<Stance, Boolean>() else null
-	fun usable(at: Stance) = view.isKnown(at.x, at.y, at.z) && !view.entityAt(at.x, at.y, at.z) &&
-		terrain.canStandAt(at.x, at.y, at.z)
+	// Cache footing only. A failed incoming edge must leave the cell open
+	// to other moves, even when the first move had the lowest cost.
+	val cells = Long2ByteOpenHashMap()
+	var closed = 0
 
 	// Rank each lost block below the goal like a 20-block horizontal detour.
 	// Keep this bias out of the verified movement costs.
@@ -56,16 +62,17 @@ internal fun forwardRoute(
 		it.movement == MovementId.DROP && it.dy >= -3 && maxOf(abs(it.dx), abs(it.dz)) in 2..3
 	}
 	queue.add(Candidate(start, Step(start, null, null, 0.0), null, 0.0))
-	while (closed.size < limit) {
+	while (closed < limit) {
 		if (cancelled()) return null
-		if (corridor != null && !corridor.unrestricted && (queue.isEmpty() || closed.size >= corridor.limit)) {
+		if (corridor != null && !corridor.unrestricted && (queue.isEmpty() || closed >= corridor.limit)) {
 			corridor.widen()
 			for (candidate in deferred) queue.add(candidate)
 			deferred.clear()
 		}
 		if (queue.isEmpty()) return null
 		val candidate = queue.poll()
-		if (candidate.at in closed) continue
+		val key = BlockPos.asLong(candidate.at.x, candidate.at.y, candidate.at.z)
+		if (cells.get(key) == CLOSED) continue
 		if (corridor != null && !corridor.contains(candidate.at)) {
 			deferred.add(candidate)
 			continue
@@ -85,17 +92,32 @@ internal fun forwardRoute(
 			}
 			verified
 		}
-		closed.add(step.at)
+		cells.put(key, CLOSED)
+		closed++
 		if (step.at == goal) {
 			val edges = generateSequence(step) { it.parent }.mapNotNull { it.via }.toList().asReversed()
 			return CoarseRoutePlan(revision, listOf(start) + edges.map { it.to }, edges,
 				edges.sumOf { it.lowerBoundTicks }, edges.flatMapTo(HashSet()) { it.readSet })
 		}
 		for (move in if (step.at.y > goal.y) ledgeSteps else steps) {
-			val target = step.at.offset(move.dx, move.dy, move.dz)
-			if (target in closed) continue
-			val standable = footing?.getOrPut(target) { usable(target) } ?: usable(target)
-			if (!standable) continue
+			val x = step.at.x + move.dx
+			val y = step.at.y + move.dy
+			val z = step.at.z + move.dz
+			val targetKey = BlockPos.asLong(x, y, z)
+			when (cells.get(targetKey)) {
+				CLOSED, BLOCKED -> continue
+				STANDABLE -> Unit
+				else -> {
+					if (!view.isKnown(x, y, z)) continue
+					if (!terrain.canStandAt(x, y, z)) {
+						cells.put(targetKey, BLOCKED)
+						continue
+					}
+					cells.put(targetKey, STANDABLE)
+				}
+			}
+			if (view.entityAt(x, y, z)) continue
+			val target = Stance(x, y, z)
 			val remaining = hypot((goal.x - target.x).toDouble(), (goal.z - target.z).toDouble())
 			val height = goal.y - target.y
 			val vertical = when {
