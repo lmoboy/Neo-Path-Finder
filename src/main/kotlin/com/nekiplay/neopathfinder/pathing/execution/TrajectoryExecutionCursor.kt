@@ -171,8 +171,7 @@ class TrajectoryExecutionCursor internal constructor(
 		// Keep the tighter limit unless both columns have known, plain air
 		// at the feet and at the movement sample. Never load a chunk here.
 		val view = terrain ?: return false
-		fun air(pos: BlockPos) = pos in view.bounds &&
-			view.installedBlock(pos.x, pos.y, pos.z) == SnapshotBlockPhysics.AIR
+		fun air(pos: BlockPos) = view.peekBlock(pos) == SnapshotBlockPhysics.AIR
 		fun clear(state: MovementSimulationState) =
 			air(state.velocityAffectingPos) && air(BlockPos.containing(state.position))
 		return clear(expected) && clear(actual)

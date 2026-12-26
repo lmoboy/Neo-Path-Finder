@@ -15,6 +15,7 @@ which are not part of this pathfinder-only build. They have been removed.
 - Bump the mod version to 1.1.2 for the descent fix.
 
 ### Performance
+- Read cached sections during replay checks without deriving terrain on the client thread.
 - Warm up saved-route validation and steering on synthetic terrain.
 - Replay the saved lobby route from the latest 26.2 start through first certified movement.
 - Avoid duplicate saved-route checks during startup. Log library and validation times.

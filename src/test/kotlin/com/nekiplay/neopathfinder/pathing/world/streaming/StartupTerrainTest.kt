@@ -32,6 +32,21 @@ internal open class FlatSource : TerrainSource {
 
 class StartupTerrainTest {
 	@Test
+	fun replayProbeOnlyReadsMaterializedTerrain() {
+		val world = FlatSource().world()
+		try {
+			val pos = net.minecraft.core.BlockPos(0, 0, 0)
+			assertNull(world.terrainSnapshot.peekBlock(pos))
+			assertEquals(0, world.sectionsDerived)
+			assertEquals(SnapshotBlockPhysics.AIR, world.snapshot.readBlock(0, 0, 0))
+			assertEquals(SnapshotBlockPhysics.AIR, world.terrainSnapshot.peekBlock(pos))
+			assertEquals(1, world.sectionsDerived)
+		} finally {
+			world.close()
+		}
+	}
+
+	@Test
 	fun firstEmptyTickDoesNotCancelRouteValidation() {
 		val source = FlatSource()
 		val world = source.world()

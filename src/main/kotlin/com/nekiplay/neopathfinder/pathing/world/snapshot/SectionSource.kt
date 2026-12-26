@@ -5,6 +5,9 @@ import com.nekiplay.neopathfinder.pathing.world.TerrainJournal
 internal interface SectionSource {
 	operator fun get(key: Long): ImmutableSnapshotSection?
 
+	/** Read an already materialized section without deriving terrain. */
+	fun peek(key: Long): ImmutableSnapshotSection? = get(key)
+
 	fun isKnown(key: Long): Boolean
 
 	val revision: Any

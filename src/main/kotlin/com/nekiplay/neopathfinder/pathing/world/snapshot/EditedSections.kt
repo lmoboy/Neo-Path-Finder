@@ -16,6 +16,8 @@ internal class EditedSections(
 
 	override fun get(key: Long): ImmutableSnapshotSection? = patches[key] ?: base[key]
 
+	override fun peek(key: Long): ImmutableSnapshotSection? = patches[key] ?: base.peek(key)
+
 	override fun isKnown(key: Long): Boolean = patches.containsKey(key) || base.isKnown(key)
 
 	override val revision: Any

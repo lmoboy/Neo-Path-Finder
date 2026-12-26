@@ -75,7 +75,10 @@ internal class LiveSections(
 		return source.isReadable(SectionPos.x(key), SectionPos.z(key))
 	}
 
-	fun isDerived(key: Long): Boolean = regions.get(SectionStore.regionOf(key))?.slots?.get(SectionStore.slotOf(key)) is ImmutableSnapshotSection
+	override fun peek(key: Long): ImmutableSnapshotSection? =
+		regions.get(SectionStore.regionOf(key))?.slots?.get(SectionStore.slotOf(key)) as? ImmutableSnapshotSection
+
+	fun isDerived(key: Long): Boolean = peek(key) != null
 
 	private fun derive(key: Long): ImmutableSnapshotSection? {
 		val region = region(key)

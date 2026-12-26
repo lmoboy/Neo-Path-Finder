@@ -86,6 +86,9 @@ class SnapshotSimulationEnvironment internal constructor(
 
 	internal fun section(key: Long): ImmutableSnapshotSection? = store[key]
 
+	internal fun peekBlock(pos: BlockPos): SnapshotBlockPhysics? =
+		if (pos in bounds) blockIn(pos.x, pos.y, pos.z) { store.peek(it) } else null
+
 	internal fun installedBlock(x: Int, y: Int, z: Int): SnapshotBlockPhysics? = blockIn(x, y, z) { store[it] }
 
 	internal fun install(key: Long, section: ImmutableSnapshotSection) = synchronized(storeRef) {
