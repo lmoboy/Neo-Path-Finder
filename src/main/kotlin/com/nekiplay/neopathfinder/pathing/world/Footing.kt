@@ -319,7 +319,24 @@ object Footing {
 		}
 
 		private fun footholds(stance: Stance): IntArrayList {
-			val own = BooleanArray(nx * nz) { holdsAt(it, stance) }
+			// Only the single-cell patch is sampled in full. Reuse an adjacent
+			// sample when every box and column test has the same result.
+			val changesX = boxes.axisChanges(kx0, 0)
+			val changesZ = boxes.axisChanges(kz0, 2)
+			val own = BooleanArray(nx * nz)
+			for (gz in 0 until nz) for (gx in 0 until nx) {
+				val index = gz * nx + gx
+				val source = when {
+					changesZ and (1 shl gz) == 0 -> index - nx
+					changesX and (1 shl gx) == 0 -> index - 1
+					else -> {
+						own[index] = holdsAt(index, stance)
+						continue
+					}
+				}
+				heights[index] = heights[source]
+				own[index] = own[source]
+			}
 			val labels = BooleanArray(nx * nz)
 			var best = IntArrayList()
 			var bestDistance = Double.MAX_VALUE
@@ -544,6 +561,34 @@ object Footing {
 		private fun columnX(x: Double): Int = (floor(x).toInt() - x0).coerceIn(0, width - 1)
 
 		private fun columnZ(z: Double): Int = (floor(z).toInt() - z0).coerceIn(0, depth - 1)
+
+		// Bit i starts a run of samples with identical support and clearance
+		// on this axis. Include column boundaries for shapes outside their cell.
+		fun axisChanges(base: Int, axis: Int): Int {
+			var changes = 1
+			var previous = base * STEP
+			for (i in 1 until Holds.SIDE) {
+				val at = (base + i) * STEP
+				if (floor(at - HALF_WIDTH) != floor(previous - HALF_WIDTH) ||
+					floor(at + HALF_WIDTH) != floor(previous + HALF_WIDTH)) changes = changes or (1 shl i)
+				previous = at
+			}
+			for (box in floors.indices) {
+				val low = bounds[6 * box + axis]
+				val high = bounds[6 * box + axis + 3]
+				var lastSupport = false
+				var lastOverlap = false
+				for (i in 0 until Holds.SIDE) {
+					val at = (base + i) * STEP
+					val support = min(high, at + HALF_WIDTH) - max(low, at - HALF_WIDTH) >= MIN_SUPPORT
+					val overlap = low < at + HALF_WIDTH - EPSILON && high > at - HALF_WIDTH + EPSILON
+					if (support != lastSupport || overlap != lastOverlap) changes = changes or (1 shl i)
+					lastSupport = support
+					lastOverlap = overlap
+				}
+			}
+			return changes
+		}
 
 		fun standingHeight(x: Double, z: Double, floorFeet: Double, ceilingFeet: Double): Double {
 			var height = Double.NaN
