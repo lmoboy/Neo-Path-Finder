@@ -72,28 +72,34 @@ class SwimTest {
 	private fun crossSubmergedTunnel(sprint: Boolean) {
 		val library = CoarsePlanningState.libraryFor(SimpleMoveOptions())
 		val view = tunnel()
-		val bounds = view.bounds
 		val planner = CoarsePlanner(view, library, Stance(7, -60, 9), Stance(7, -60, 22))
 		assertTrue(planner.repair().converged)
 		planner.expandSearchField()
 		val route = requireNotNull(planner.routePlan(1))
-		val profile = PlayerPhysicsProfile(0.1, 0.3, 0.08, 0.42, 0.6, 0.0, false, 0.6, 1.8)
-		val initial = MovementSimulationState.synthetic(profile, Vec3(7.5, -60.0, 9.5), Rotation.ZERO)
-		val request = PlanningPreparation(
-			finalGoal = Stance(7, -60, 28), waypoints = emptyList(), bounds = bounds,
-			moveOptions = SimpleMoveOptions(), seedConfig = MotionConstraints(sprintModes = listOf(sprint)), initial = initial,
-			profile = profile, start = route.nodes.first(), searchConfig = SearchConfig.horizon(),
-			coarseExpansionBudget = 4000, plannerThreads = 1, improverThreads = 1, dumpDirectory = null,
-			dumpAllPlans = false, liveImprover = false, useBaritoneCache = false, searchDistance = 8,
-			startedMillis = System.currentTimeMillis(),
-		)
-		val exit = requireNotNull(route.swimExit())
-		val crossing = requireNotNull(swimCrossing(request, view, library, exit, 1, emptyList()) { false })
-		assertTrue(crossing.partial && crossing.finalGoal == request.finalGoal)
-		val frames = crossing.plan.frames
-		for (z in 14..16) {
-			assertTrue("Missed submerged cell $z", frames.any { it.state.eyeInWater && it.state.position.z.toInt() == z })
-		}
-		assertTrue(frames.last().state.onGround && frames.last().state.position.z >= exit.z)
+		assertTunnelCrossing(view, library, route, Stance(7, -60, 28), sprint)
 	}
+}
+
+// The checkpoint walk reaches the tunnel entrance before the swim starts.
+internal fun assertTunnelCrossing(
+	view: SnapshotSimulationEnvironment, library: SimpleMoveLibrary, route: CoarseRoutePlan, goal: Stance, sprint: Boolean,
+) {
+	val profile = PlayerPhysicsProfile(0.1, 0.3, 0.08, 0.42, 0.6, 0.0, false, 0.6, 1.8)
+	val initial = MovementSimulationState.synthetic(profile, Vec3(7.5, -60.0, 9.5), Rotation.ZERO)
+	val request = PlanningPreparation(
+		finalGoal = goal, waypoints = emptyList(), bounds = view.bounds,
+		moveOptions = library.catalog.options, seedConfig = MotionConstraints(sprintModes = listOf(sprint)), initial = initial,
+		profile = profile, start = Stance(7, -60, 9), searchConfig = SearchConfig.horizon(),
+		coarseExpansionBudget = 4000, plannerThreads = 1, improverThreads = 1, dumpDirectory = null,
+		dumpAllPlans = false, liveImprover = false, useBaritoneCache = false, searchDistance = 8,
+		startedMillis = System.currentTimeMillis(),
+	)
+	val exit = requireNotNull(route.swimExit())
+	val crossing = requireNotNull(swimCrossing(request, view, library, exit, route.snapshotRevision, emptyList()) { false })
+	assertTrue(crossing.partial && crossing.finalGoal == request.finalGoal)
+	val frames = crossing.plan.frames
+	for (z in 14..16) {
+		assertTrue("Missed submerged cell $z", frames.any { it.state.eyeInWater && it.state.position.z.toInt() == z })
+	}
+	assertTrue(frames.last().state.onGround && frames.last().state.position.z >= exit.z)
 }

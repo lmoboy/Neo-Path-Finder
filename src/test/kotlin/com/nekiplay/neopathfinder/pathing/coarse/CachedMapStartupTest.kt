@@ -8,33 +8,99 @@ import com.nekiplay.neopathfinder.pathing.physics.MovementSimulationInput
 import com.nekiplay.neopathfinder.pathing.physics.MovementSimulationState
 import com.nekiplay.neopathfinder.pathing.physics.MovementSimulator
 import com.nekiplay.neopathfinder.pathing.physics.PlayerPhysicsProfile
+import com.nekiplay.neopathfinder.pathing.physics.WaterPhysics
 import com.nekiplay.neopathfinder.pathing.session.CoarseFollower
 import com.nekiplay.neopathfinder.pathing.session.CoarseService
 import com.nekiplay.neopathfinder.pathing.session.walkHorizon
+import com.nekiplay.neopathfinder.pathing.world.CoarseVoxel
 import com.nekiplay.neopathfinder.pathing.world.snapshot.BlockPhysicsTable
 import com.nekiplay.neopathfinder.pathing.world.snapshot.ImmutableSnapshotSection
 import com.nekiplay.neopathfinder.pathing.world.snapshot.SectionDerivation
 import com.nekiplay.neopathfinder.pathing.world.snapshot.SimulationSnapshotBounds
 import com.nekiplay.neopathfinder.pathing.world.snapshot.SnapshotBlockPhysics
-import com.nekiplay.neopathfinder.pathing.world.store.TerrainDiskCache
 import com.nekiplay.neopathfinder.pathing.world.store.NavigationCache
+import com.nekiplay.neopathfinder.pathing.world.store.TerrainDiskCache
 import com.nekiplay.neopathfinder.pathing.world.streaming.PathingWorld
 import com.nekiplay.neopathfinder.pathing.world.streaming.TerrainSource
+import java.io.File
 import net.minecraft.SharedConstants
 import net.minecraft.core.SectionPos
 import net.minecraft.server.Bootstrap
 import net.minecraft.world.level.EmptyBlockGetter
+import net.minecraft.world.level.block.Blocks
 import net.minecraft.world.level.chunk.LevelChunkSection
 import net.minecraft.world.phys.Vec3
+import net.minecraft.world.phys.shapes.Shapes
 import org.junit.Assume.assumeTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
-import java.io.File
 
 /** Optional issue #13 replay. Measures first certification, excluding the client tick and server. */
 class CachedMapStartupTest {
 	@get:Rule val folder = TemporaryFolder()
+
+	@Test
+	fun cachedCheckpoint() {
+		val source = System.getenv("NEOPATH_FLAT_CHUNKS")
+		assumeTrue("Requires the flatworld checkpoint chunks", !source.isNullOrBlank())
+		SharedConstants.tryDetectVersion()
+		Bootstrap.bootStrap()
+		check(File(source).copyRecursively(folder.root.resolve("chunks")))
+		val bounds = SimulationSnapshotBounds(-64, -64, -32, 63, 319, 143)
+		val start = Stance(7, -60, 7)
+		val goal = Stance(4, -47, 84)
+		val options = SimpleMoveOptions(maxWalkOffDepth = SimpleMoveOptions.FULL_WALK_OFF_DEPTH,
+			maxDropSpan = SimpleMoveOptions.FULL_DROP_SPAN, maxJumpDrop = SimpleMoveOptions.FULL_JUMP_DROP)
+		CoarsePlanningState.prewarm(options)
+		MoveLibraryPrewarm.warmPlanner(options, warmApproach = true)
+		val library = CoarsePlanningState.libraryFor(options)
+		TerrainDiskCache(folder.root.toPath(), -4, 24, 4903).use { cache ->
+			val course = checkpointTerrain(cache)
+			repeat(3) { run ->
+				val begin = System.nanoTime()
+				fun elapsed() = (System.nanoTime() - begin) / 1e6
+				val world = PathingWorld(bounds, course, options.hazards)
+				try {
+					val route = CoarseService(world, listOf(goal), {
+						listOf(CoarsePlanningState(world.snapshot, options, start, goal))
+					}, listOf(start), 250_000, startupOptions = options).use { service ->
+						service.start()
+						val frame = requireNotNull(service.awaitRoute(0, start, { elapsed() > 8400 }))
+						println("BENCH checkpoint run=$run nodes=${frame.route.nodes.size} routeMs=${elapsed()}")
+						check(frame.route.nodes.first() == start && frame.route.goal == goal)
+						frame.route
+					}
+					assertTunnelCrossing(world.snapshot, library, route, goal, sprint = true)
+				} finally {
+					world.close()
+				}
+			}
+		}
+	}
+
+	// Standalone Minecraft bootstrap lacks fluid tags. Read the recorded
+	// source blocks and water heights for this still-water tunnel.
+	private fun checkpointTerrain(cache: TerrainDiskCache): TerrainSource {
+		val cached = CachedSource(cache, minSectionY = -4)
+		return object : TerrainSource by cached {
+			override fun derive(sectionKey: Long, table: BlockPhysicsTable): ImmutableSnapshotSection? {
+				var section = cached.derive(sectionKey, table) ?: return null
+				val z = SectionPos.z(sectionKey)
+				if (SectionPos.y(sectionKey) != -4 || SectionPos.x(sectionKey) != 0 || z !in 0..1) return section
+				val states = cache.loadChunk(0, z)?.states?.get(0) ?: return section
+				for (x in 0..15) for (localZ in 0..15) for (y in 0..14) {
+					val state = states.get(x, y, localZ)
+					if (!state.`is`(Blocks.WATER)) continue
+					check(state.fluidState.isSource) { "Flowing water on the course" }
+					val height = if (states.get(x, y + 1, localZ).`is`(Blocks.WATER)) 1f else state.fluidState.ownHeight
+					val water = SnapshotBlockPhysics(Shapes.empty(), coarseVoxel = CoarseVoxel.WATER, water = WaterPhysics(height, Vec3.ZERO))
+					section = section.with(x, y, localZ, water)
+				}
+				return section
+			}
+		}
+	}
 
 	@Test
 	fun cachedMapStartup() = startup(
