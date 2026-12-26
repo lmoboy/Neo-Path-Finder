@@ -2,10 +2,13 @@ package com.nekiplay.neopathfinder.pathing.session
 
 import com.lambda.Lambda.LOG
 import com.lambda.context.SafeContext
+import com.lambda.util.CommunicationUtils.info
 import com.nekiplay.neopathfinder.pathing.world.streaming.PathingWorld
 
 internal class SessionHeartbeat {
 	private var nextAt = 0L
+	private var planningSince = 0L
+	private var reportedWait = false
 	private var trackedJob: PlanningJob? = null
 	private var trackedWorld: PathingWorld? = null
 	private var expansions = 0
@@ -30,8 +33,26 @@ internal class SessionHeartbeat {
 
 	fun SafeContext.beat(walk: PathingSession) {
 		val now = System.currentTimeMillis()
+		val planning = walk.state is PathingSession.State.Planning
+		if (!planning) {
+			planningSince = 0L
+			reportedWait = false
+		} else if (planningSince == 0L) {
+			planningSince = now
+			nextAt = now
+		} else if (!reportedWait && now - planningSince >= PLANNING_INTERVAL_MILLIS) {
+			reportedWait = true
+			val phase = walk.launcher.current?.job?.phase
+			val message = when {
+				phase == "searching" -> "Checking movement along the route."
+				phase?.startsWith("awaiting") == true -> "Still searching for a route."
+				else -> "Still preparing the path."
+			}
+			info(message, PathingSession.PATHING_SOURCE)
+			nextAt = now
+		}
 		if (now < nextAt) return
-		nextAt = now + INTERVAL_MILLIS
+		nextAt = now + if (planning) PLANNING_INTERVAL_MILLIS else INTERVAL_MILLIS
 		LOG.info("Pathing heartbeat: {}", describe(walk, now))
 	}
 
@@ -126,6 +147,7 @@ internal class SessionHeartbeat {
 	private fun seconds(millis: Long): String = "%.1f s".format(millis / 1000.0)
 
 	private companion object {
+		const val PLANNING_INTERVAL_MILLIS = 1_500L
 		const val INTERVAL_MILLIS = 5_000L
 	}
 }

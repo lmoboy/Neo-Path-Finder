@@ -84,7 +84,17 @@ internal class PlanningJob(
 
 	fun start(): CompletableFuture<PathPlanResult> = CompletableFuture.supplyAsync(::run, PLANNER)
 
-	private fun run(): PathPlanResult = if (cancelled()) PathPlanResult.Cancelled else plan()
+	private fun run(): PathPlanResult {
+		if (cancelled()) return PathPlanResult.Cancelled
+		val result = plan()
+		if (result is PathPlanResult.Planned && publications == 0) logFirstCertification(result.path)
+		return result
+	}
+
+	private fun logFirstCertification(path: PublishedPath) {
+		LOG.info("First certified path {} -> {} after {} ms ({} frames, resumed={})",
+			start, goal, System.currentTimeMillis() - preparation.startedMillis, path.plan.frames.size, resumed)
+	}
 
 	private fun plan(): PathPlanResult {
 		if (tryOpening && coarse.frame(leg) == null) {
@@ -304,7 +314,7 @@ internal class PlanningJob(
 		return walkHorizon(
 			follower.route, coarse.moves, preparation.initial, preparation.profile, snapshot, preparation.seedConfig, execution,
 			publish = { path, running ->
-				publications++
+				if (publications++ == 0) logFirstCertification(path)
 				publish(path, running)
 			},
 			started = preparation.startedMillis,
