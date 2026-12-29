@@ -161,14 +161,27 @@ internal class Publisher(
 		commitAttempts++
 		if (tip != null && field.guideFor(tip) - field.guideFor(target) < MIN_COMMIT_PROGRESS_TICKS) return refuseCommit(inputs, Refusal.NO_PROGRESS)
 		val cap = publicationCap(executing)
-		val (withinCap, beyondCap) = target.lineFrom(frontier.root).filter { it.elapsed > floor }.partition { it.elapsed <= cap }
-		for (candidate in withinCap.asReversed() + beyondCap) {
-			if (tip == null && field.guide(candidate.stance) <= FINISH_VALUE_TICKS) continue
+		fun tryCandidate(candidate: ValueAnchor): Boolean {
+			if (tip == null && field.guide(candidate.stance) <= FINISH_VALUE_TICKS) return false
 			if (tip != null && !publishableOver(tip, candidate, executing)) {
 				refuse(Refusal.UNPUBLISHABLE)
-				continue
+				return false
 			}
-			if (publishBraked(candidate) == null) return true
+			return publishBraked(candidate) == null
+		}
+		// Prefer the latest in-budget anchor. Only store the overflow path,
+		// which must be tried in the opposite order, nearest the cap first.
+		var beyond: ArrayList<ValueAnchor>? = null
+		var node: ValueAnchor? = target
+		while (node != null && node !== inputs.root && node.parent != null && node.elapsed > floor) {
+			if (node.elapsed > cap) {
+				if (beyond == null) beyond = ArrayList()
+				beyond.add(node)
+			} else if (tryCandidate(node)) return true
+			node = node.parent
+		}
+		if (beyond != null) {
+			for (i in beyond.lastIndex downTo 0) if (tryCandidate(beyond[i])) return true
 		}
 		return refuseCommit(inputs, Refusal.COMMIT)
 	}
