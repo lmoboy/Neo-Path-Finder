@@ -353,6 +353,7 @@ internal class SearchLoop(
 	}
 
 	private fun sweepFinish(anchor: ValueAnchor) {
+		if (!finisher.canSweep(anchor)) return
 		val remaining = field.guide(anchor.stance)
 		if (remaining <= FINISH_VALUE_TICKS && frontier.canReach(anchor) &&
 			incumbent.best.let { it == null || anchor.elapsed + remaining < it.frames }

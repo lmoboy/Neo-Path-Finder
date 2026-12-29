@@ -48,8 +48,10 @@ internal class Finisher(
 		sweeps = 0
 	}
 
+	fun canSweep(anchor: ValueAnchor): Boolean = sweeps < MAX_FINISH_SWEEPS && anchor.sweptEpoch != sweepEpoch
+
 	fun sweep(anchor: ValueAnchor): Solution? {
-		if (anchor.sweptEpoch == sweepEpoch || sweeps >= MAX_FINISH_SWEEPS) return null
+		if (!canSweep(anchor)) return null
 		anchor.sweptEpoch = sweepEpoch
 		sweeps++
 		return finishFrom(anchor).also { anchor.finished = it != null }
