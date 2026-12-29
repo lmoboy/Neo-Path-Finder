@@ -77,6 +77,7 @@ which are not part of this pathfinder-only build. They have been removed.
 - Keep up to 256 recent chunks in memory per terrain cache.
 
 ### Fixes
+- Retry long routes with fresh guidance when simulation drains before its first expansion.
 - Add Follow rotation mode to turn the camera along movement while preserving pitch.
 - Show one local chat warning when an old multiplayer cache is found.
 - Separate multiplayer terrain and routes by spawn chunk and block layout. Ignore old shared caches.

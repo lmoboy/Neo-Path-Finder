@@ -80,7 +80,7 @@ internal class CoarseFollower(
 		val latest = coarse.frame(leg)
 		val result = when {
 			breath != null -> if (batch != null) WorldSyncResult.Woken(mutations, chunks, batch.revision) else WorldSyncResult.Quiet
-			latest != null && latest !== frame -> {
+			latest != null && latest.sequence != frame.sequence -> {
 				adopt(latest)
 				planBreaths(latest.route, from.stance, from.state.air)
 				WorldSyncResult.Changed(this.route, mutations, chunks, batch?.revision)
@@ -100,7 +100,7 @@ internal class CoarseFollower(
 		}
 		val since = world.revision
 		val deadline = System.nanoTime() + timeoutMillis * 1_000_000L
-		while (coarse.frame(leg) === frame) {
+		while (coarse.frame(leg)?.sequence == frame.sequence) {
 			val remaining = (deadline - System.nanoTime()) / 1_000_000L
 			if (remaining <= 0L) return false
 			if (world.awaitEvents(since, minOf(remaining, CoarseService.POLL_MILLIS))) return true

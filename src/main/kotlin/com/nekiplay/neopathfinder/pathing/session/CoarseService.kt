@@ -279,6 +279,25 @@ internal class CoarseService(
 		return null
 	}
 
+	// Keep the alternate labels local to this search. A newer graph publication
+	// can still supersede them, but the rejected generation cannot.
+	fun alternate(leg: Int, start: Stance, rejected: Frame, cancelled: () -> Boolean): Frame? {
+		val source = world ?: return null
+		val began = System.nanoTime()
+		val revision = source.revision
+		val journal = source.snapshot.journal?.version
+		val obstacles = source.obstacleCells
+		fun stop() = closed || cancelled() || System.nanoTime() - began >= RETRY_BUDGET_NANOS ||
+			source.revision != revision || source.snapshot.journal?.version != journal ||
+			source.obstacleCells !== obstacles || frame(leg) !== rejected || goal(leg) != rejected.goal
+		if (stop()) return null
+		val route = forwardRoute(source.snapshot, moves, start, rejected.goal, revision, cancelled = ::stop) ?: return null
+		val labels = route.walkLabels()
+		if (stop() || route.goal != rejected.goal) return null
+		LOG.info("Alternate guidance from {}: {} nodes in {} ms", start, route.nodes.size, (System.nanoTime() - began) / 1e6)
+		return Frame(rejected.sequence, start, rejected.goal, route, labels, 0, System.nanoTime(), provisional = true)
+	}
+
 	// Run on the waiting job. It must never acquire the graph build lock or touch D* state.
 	private fun retryGuidance(source: PathingWorld, leg: Int, start: Stance, goal: Stance, cancelled: () -> Boolean, savedOnly: Boolean) {
 		val previous = frame(leg)

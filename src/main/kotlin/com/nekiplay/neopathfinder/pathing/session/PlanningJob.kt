@@ -15,6 +15,7 @@ import com.nekiplay.neopathfinder.pathing.search.PlanLeg
 import com.nekiplay.neopathfinder.pathing.search.PlanRefiner
 import com.nekiplay.neopathfinder.pathing.search.PlanSegment
 import com.nekiplay.neopathfinder.pathing.search.PublishedPath
+import com.nekiplay.neopathfinder.pathing.search.SearchExit
 import com.nekiplay.neopathfinder.pathing.search.SearchProbe
 import com.nekiplay.neopathfinder.pathing.search.SearchStats
 import com.nekiplay.neopathfinder.pathing.search.VirtualPacing
@@ -135,7 +136,13 @@ internal class PlanningJob(
 		if (rehearsal != null) return rehearse(frame).also { enter("finished: ${it::class.simpleName}") }
 		frame.route.swimExit()?.let { exit -> crossing(exit)?.let { return it } }
 		val result = follow(frame)
-		if (result !is PathPlanResult.Failed || !frame.provisional || publications != 0 || cancelled()) return result
+		if (result !is PathPlanResult.Failed || publications != 0 || cancelled()) return result
+		if (!frame.provisional) {
+			if (stats?.exit != SearchExit.DRAINED || stats?.expansions != 0 || result.mobs) return result
+			val alternate = coarse.alternate(leg, start, frame, cancelled) ?: return result
+			PlanningDebugChannel.publishRoute(alternate.route)
+			return follow(alternate)
+		}
 		// Sparse guidance can miss a necessary detour. Retry with full labels
 		// only if no input has been issued from this search.
 		enter("awaiting full route after provisional search")

@@ -252,7 +252,11 @@ class CachedMapStartupTest {
 					listOf(CoarsePlanningState(world.snapshot, options, start, goal))
 				}, listOf(start), 250_000, startupOptions = options).use { service ->
 					service.start()
-					val frame = requireNotNull(service.awaitRoute(0, start, { elapsed() > 8400 }))
+					val initial = requireNotNull(service.awaitRoute(0, start, { elapsed() > 8400 }))
+					val frame = if (start == Stance(-33, 202, -103)) {
+						check(service.alternate(0, start, initial) { true } == null)
+						requireNotNull(service.alternate(0, start, initial) { elapsed() > 8400 })
+					} else initial
 					check(frame.route.nodes.first() == start && frame.route.goal == goal)
 					val name = if (saved) "savedStart" else if (goal.y > start.y) "uphillStart" else "changedStart"
 					if (goal.y > start.y) check(frame.provisional)
