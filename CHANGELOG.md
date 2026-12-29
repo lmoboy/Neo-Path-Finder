@@ -6,6 +6,7 @@ which are not part of this pathfinder-only build. They have been removed.
 ## Unreleased
 
 ### Build
+- Bump the mod version to 1.1.12 for faster route startup and camera follow.
 - Bump the mod version to 1.1.11 for lobby cache separation.
 - Bump the mod version to 1.1.10 for uphill routing and replay recovery.
 - Bump the mod version to 1.1.9 for airborne replay and background graph updates.
