@@ -21,6 +21,7 @@ which are not part of this pathfinder-only build. They have been removed.
 - Bump the mod version to 1.1.2 for the descent fix.
 
 ### Performance
+- Warm up braking and movement certification before the first path command.
 - Reject movement segments outside the replay window before looking up terrain costs.
 - Avoid copying the full movement history when selecting the next segment.
 - Run bounded forward search for routes spanning 17 to 47 blocks.

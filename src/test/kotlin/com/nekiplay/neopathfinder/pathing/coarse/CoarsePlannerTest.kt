@@ -222,7 +222,11 @@ class CoarsePlannerTest {
 	@Test
 	fun warmupRunsTrajectorySearch() {
 		assertNotNull(MoveLibraryPrewarm.warmPlanner(SimpleMoveOptions()))
-		assertNotNull(MoveLibraryPrewarm.warmPlanner(SimpleMoveOptions(), warmApproach = true))
+		var certified = false
+		assertNotNull(MoveLibraryPrewarm.warmPlanner(SimpleMoveOptions(), warmApproach = true) { path, arrives ->
+			if (!arrives && path.plan.frames.isNotEmpty()) certified = true
+		})
+		assertTrue(certified)
 	}
 
 	@Test

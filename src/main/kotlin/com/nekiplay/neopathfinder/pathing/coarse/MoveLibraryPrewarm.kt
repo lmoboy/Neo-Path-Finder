@@ -30,7 +30,8 @@ object MoveLibraryPrewarm {
 				val sprint = options.copy(jumpPenaltyTicks = 0.0, allowNeoJumps = false)
 				CoarsePlanningState.prewarm(sprint)
 				CoarsePlanningState.prewarm(sprint.copy(fallLimits = FallLimits.IMMUNE))
-				warmPlanner(sprint, warmApproach = true)
+				// Exercise braking and prefix certification without sending input to the client.
+				warmPlanner(sprint, warmApproach = true) { _, _ -> }
 			}.onFailure { failure ->
 				System.err.println("[NeoPathfinder] Move library prewarm failed: " + failure)
 			}
