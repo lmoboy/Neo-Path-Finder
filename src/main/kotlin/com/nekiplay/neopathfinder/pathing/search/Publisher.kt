@@ -77,11 +77,16 @@ internal class Publisher(
 
 	fun publishPrefix(anchor: ValueAnchor) {
 		if (sink == null) return
-		val remaining = field.guide(anchor.stance)
-		if (!remaining.isFinite() || remaining <= FINISH_VALUE_TICKS) return
+		// Reject frames outside the publication window before querying terrain costs.
 		val cursor = publications.cursor()
 		val tip = publications.tip
 		if (anchor.elapsed > publicationCap(cursor ?: -1) && !plungesFromWithin(anchor, cursor ?: -1)) return refuse(Refusal.CAP)
+		if (tip != null) {
+			if (!publications.upToDate) return refuse(Refusal.UNJUDGED)
+			if (anchor.elapsed < tip.elapsed + searchConfig.horizonCommitFrames) return refuse(Refusal.SHORT)
+		}
+		val remaining = field.guide(anchor.stance)
+		if (!remaining.isFinite() || remaining <= FINISH_VALUE_TICKS) return
 		if (!field.guide(anchor.stance, SpeedClass.STOPPED).isFinite()) return refuse(Refusal.UNSTOPPABLE)
 		if (incumbent.best?.anchor?.descendsFrom(anchor) == false) return refuse(Refusal.OFF_INCUMBENT)
 		if (tip == null) {
@@ -94,8 +99,6 @@ internal class Publisher(
 			}
 			if (remaining <= FIRST_PUBLISH_MIN_REMAINING_TICKS) return
 		} else {
-			if (!publications.upToDate) return refuse(Refusal.UNJUDGED)
-			if (anchor.elapsed < tip.elapsed + searchConfig.horizonCommitFrames) return refuse(Refusal.SHORT)
 			if (incumbent.best == null && field.guideFor(tip) - field.guideFor(anchor) < MIN_COMMIT_PROGRESS_TICKS) return refuse(Refusal.NO_PROGRESS)
 			if (budget.count - expansionsAtPublish < searchConfig.minCommitExpansions) return refuse(Refusal.TEMPO)
 			val executing = cursor ?: return
