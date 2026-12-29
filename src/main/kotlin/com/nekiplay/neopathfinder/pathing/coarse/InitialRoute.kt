@@ -27,8 +27,12 @@ internal fun forwardRoute(
 	local: Boolean = false, cancelled: () -> Boolean,
 ): CoarseRoutePlan? {
 	val distance = maxOf(abs(start.x - goal.x), abs(start.z - goal.z))
-	if (distance !in (if (local) 1..16 else 48..1024) || !view.isKnown(goal.x, goal.y, goal.z)) return null
-	val limit = if (local) 256 else 12_000
+	if (distance !in (if (local) 1..16 else 17..1024) || !view.isKnown(goal.x, goal.y, goal.z)) return null
+	val limit = when {
+		local -> 256
+		distance < 48 -> 1_024
+		else -> 12_000
+	}
 	// Tall climbs often leave the horizontal corridor to reach stairs or an upper ledge.
 	val climb = !local && goal.y - start.y >= 16
 	val terrain = view.cursor()

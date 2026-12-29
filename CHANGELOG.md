@@ -20,6 +20,7 @@ which are not part of this pathfinder-only build. They have been removed.
 - Bump the mod version to 1.1.2 for the descent fix.
 
 ### Performance
+- Run bounded forward search for routes spanning 17 to 47 blocks.
 - Skip finish distance and ancestry checks for previously swept anchors and exhausted sweep budgets.
 - Warm the forward search queue and defer duplicate searches on the same terrain snapshot.
 - Share decoded disk chunks across workers and repeated searches until replacement or eviction.

@@ -215,7 +215,10 @@ class CachedMapStartupTest {
 	fun longLobbyDescentWithoutHints() = offlineStartup(Stance(-25, 200, -121), saved = false)
 
 	@Test
-	fun changedLobbyStartWithoutHints() = offlineStartup(Stance(-33, 202, -103), saved = false)
+	fun mediumLobbyStartWithoutHints() = offlineStartup(Stance(-33, 202, -103), saved = false, goal = Stance(-79, 200, -122), expectForward = true)
+
+	@Test
+	fun changedLobbyStartWithoutHints() = offlineStartup(Stance(-33, 202, -103), saved = false, retry = true)
 
 	@Test
 	fun savedLobbyStart() = offlineStartup(Stance(-74, 200, -121), saved = true)
@@ -223,7 +226,10 @@ class CachedMapStartupTest {
 	@Test
 	fun uphillLobbyStartWithoutHints() = offlineStartup(Stance(-127, 149, 19), saved = false, goal = Stance(-79, 200, -122))
 
-	private fun offlineStartup(start: Stance, saved: Boolean, goal: Stance = Stance(-98, 142, 111)) {
+	private fun offlineStartup(
+		start: Stance, saved: Boolean, goal: Stance = Stance(-98, 142, 111),
+		retry: Boolean = false, expectForward: Boolean = false,
+	) {
 		val source = System.getenv("NEOPATH_OFFLINE_CHUNKS")?.let(::File)
 		assumeTrue("Requires the offline lobby chunks", source?.isDirectory == true)
 		SharedConstants.tryDetectVersion()
@@ -253,13 +259,13 @@ class CachedMapStartupTest {
 				}, listOf(start), 250_000, startupOptions = options).use { service ->
 					service.start()
 					val initial = requireNotNull(service.awaitRoute(0, start, { elapsed() > 8400 }))
-					val frame = if (start == Stance(-33, 202, -103)) {
+					val frame = if (retry) {
 						check(service.alternate(0, start, initial) { true } == null)
 						requireNotNull(service.alternate(0, start, initial) { elapsed() > 8400 })
 					} else initial
 					check(frame.route.nodes.first() == start && frame.route.goal == goal)
-					val name = if (saved) "savedStart" else if (goal.y > start.y) "uphillStart" else "changedStart"
-					if (goal.y > start.y) check(frame.provisional)
+					val name = if (expectForward) "mediumStart" else if (saved) "savedStart" else if (goal.y > start.y) "uphillStart" else "changedStart"
+					if (goal.y > start.y || expectForward) check(frame.provisional)
 					println("BENCH $name start=$start nodes=${frame.route.nodes.size} routeMs=${elapsed()}")
 					val profile = PlayerPhysicsProfile(0.346256, 0.3, 0.08, 0.42, 1.2, 0.6, false, 0.6, 1.8)
 					certify(service, world, frame, profile, Vec3(start.x + 0.5, start.y.toDouble(), start.z + 0.5), Rotation.ZERO, ::elapsed)
