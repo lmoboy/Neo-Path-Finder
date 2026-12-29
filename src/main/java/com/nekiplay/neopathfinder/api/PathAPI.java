@@ -562,10 +562,10 @@ public final class PathAPI {
     /* Rotation settings                                                    */
     /* ------------------------------------------------------------------ */
 
-    /** "Sync" or "Lock"; applies immediately to the active rotation request. Silent cannot steer movement. */
+    /** "Sync", "Lock" or "Follow"; applies immediately to the active rotation request. Silent cannot steer movement. */
     public static void setRotationMode(RotationMode mode) {
         if (mode == RotationMode.Silent) {
-            throw new IllegalArgumentException("rotation mode must be Sync or Lock, got: Silent");
+            throw new IllegalArgumentException("rotation mode must be Sync, Lock or Follow, got: Silent");
         }
         if (mode != null) {
             ROTATION_SETTINGS.rotationMode = mode;
@@ -633,7 +633,7 @@ public final class PathAPI {
             throw new IllegalArgumentException("rotation profile must not be null");
         }
         if (profile.getRotationMode() == RotationMode.Silent) {
-            throw new IllegalArgumentException("rotation mode must be Sync or Lock, got: Silent");
+            throw new IllegalArgumentException("rotation mode must be Sync, Lock or Follow, got: Silent");
         }
         requirePositive("turn speed", profile.getTurnSpeed());
         requirePositive("turn acceleration", profile.getTurnAcceleration());
@@ -661,7 +661,7 @@ public final class PathAPI {
                 return candidate;
             }
         }
-        throw new IllegalArgumentException("rotation mode must be Sync or Lock, got: " + mode);
+        throw new IllegalArgumentException("rotation mode must be Sync, Lock or Follow, got: " + mode);
     }
 
     /* ------------------------------------------------------------------ */

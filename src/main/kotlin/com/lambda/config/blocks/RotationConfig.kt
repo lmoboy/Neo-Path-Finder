@@ -42,7 +42,7 @@ open class SmoothRotationConfig(
 		}
 		require(turnNoise.isFinite() && turnNoise >= 0.0) { "turnNoise must be finite and non-negative: $turnNoise" }
 		require(rotationMode != RotationMode.Silent) {
-			"RotationMode.Silent cannot steer movement; use Sync or Lock"
+			"RotationMode.Silent cannot steer movement; use Sync, Lock or Follow"
 		}
 	}
 }

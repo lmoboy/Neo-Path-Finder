@@ -5,6 +5,7 @@ import com.lambda.config.blocks.RotationConfig
 import com.lambda.config.blocks.RotationMode
 import com.lambda.config.blocks.SmoothRotationConfig
 import com.lambda.interaction.managers.rotating.RotationManager
+import com.lambda.interaction.managers.rotating.travelYaw
 import com.nekiplay.neopathfinder.pathing.core.ArrivalMode
 import com.nekiplay.neopathfinder.pathing.core.Stance
 import org.junit.Assert.assertEquals
@@ -15,6 +16,19 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class PathingSessionTest {
+	@Test
+	fun followCameraTracksTravelAcrossYawWrapAndIgnoresDriftAndTeleports() {
+		assertEquals(-90f, travelYaw(0f, 0.3, 0.0, 180.0), 0.001f)
+		assertEquals(40f, travelYaw(0f, -0.3, 0.0, 40.0), 0.001f)
+		assertEquals(181f, travelYaw(179f, 0.017455, -1.0, 40.0), 0.01f)
+		assertEquals(32f, travelYaw(32f, 0.001, 0.0, 40.0), 0f)
+		assertEquals(32f, travelYaw(32f, 8.0, 0.0, 40.0), 0f)
+		val config = SmoothRotationConfig(40.0, 80.0, 2.5, RotationMode.Follow)
+		val request = pathingRotationRequest(config, 75.0)
+		assertEquals(RotationMode.Follow, request.rotationConfig.rotationMode)
+		assertEquals(75.0, request.yaw!!, 0.0)
+	}
+
 	@Test
 	fun liveRefinementYieldsWhenThePartialTapeCannotContinue() {
 		val session = PlanningSession()

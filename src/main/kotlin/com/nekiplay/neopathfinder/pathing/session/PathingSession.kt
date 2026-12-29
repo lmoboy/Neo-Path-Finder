@@ -96,7 +96,7 @@ class PathingSession internal constructor(
 		if (request.rotationConfig.rotationMode == RotationMode.Silent) {
 			return fail(
 				"rotation mode Silent cannot steer movement: it nulls movementYaw, " +
-						"so the body would follow the camera instead of the plan. Use Sync or Lock.",
+						"so the body would follow the camera instead of the plan. Use Sync, Lock or Follow.",
 			)
 		}
 		planTrajectory()

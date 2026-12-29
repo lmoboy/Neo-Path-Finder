@@ -86,11 +86,11 @@ The old macro, HUD, config UI, and graph editor features are not part of this bu
 /path config dumpfailedplans [on|off] dump failed plans to disk
 /path config dumpallplans [on|off] dump all plans to disk
 /path config maxframes <frames>    maximum trajectory frames
-/path config mode <Sync|Lock>      live rotation mode
+/path config mode <Sync|Lock|Follow>      live rotation mode
 /path config turnspeed <deg/tick>  maximum turn speed
 /path config turnacceleration <deg/tick²> maximum turn acceleration
 /path config turnnoise <degrees>   per-tick turn noise
-/path config <turnSpeed> <turnAcceleration> <turnNoise> [Sync|Lock]
+/path config <turnSpeed> <turnAcceleration> <turnNoise> [Sync|Lock|Follow]
 /path preset smooth|human|fast|steady|instant
 ```
 
@@ -155,6 +155,9 @@ sessions, so planning can use remembered terrain without waiting for a live chun
   player put it. Client movement uses the same rotation the packet carries.
 - `Lock` moves the real camera with the path while keeping the silent body pass, so
   movement physics and server prediction stay consistent.
+- `/path config mode Follow` turns the camera in the direction of horizontal travel
+  at the configured turn speed. You keep control of pitch. Use `/path config mode Sync`
+  to return to the default free camera.
 - `Silent` is rejected by the pathing API because it cannot steer movement.
 
 Built-in profiles:

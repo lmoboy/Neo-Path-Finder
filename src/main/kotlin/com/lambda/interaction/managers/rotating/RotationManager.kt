@@ -250,7 +250,11 @@ object RotationManager {
 	 */
 	@JvmStatic
 	fun applyVisibleRotation(player: net.minecraft.client.player.LocalPlayer) {
-		if (yawRequest == null) return
+		val request = yawRequest ?: return
+		if (request.rotationConfig.rotationMode == RotationMode.Follow && request.yaw != null) {
+			player.yRot = travelYaw(player.yRot, player.x - player.xOld, player.z - player.zOld,
+				request.rotationConfig.turnSpeed)
+		}
 		val head = smoothVisibleHead(player.yHeadRot, activeRotation.yawF)
 		updateVisibleBody(player)
 		player.yHeadRot = head
