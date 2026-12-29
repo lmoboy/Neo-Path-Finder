@@ -218,6 +218,12 @@ class CachedMapStartupTest {
 	fun mediumLobbyStartWithoutHints() = offlineStartup(Stance(-33, 202, -103), saved = false, goal = Stance(-79, 200, -122), expectForward = true)
 
 	@Test
+	fun blockedLobbyStartWithoutHints() = offlineStartup(
+		Stance(-34, 212, -96), saved = false, retry = true,
+		position = Vec3(-33.30000001192093, 212.0, -95.36709864608642),
+	)
+
+	@Test
 	fun changedLobbyStartWithoutHints() = offlineStartup(Stance(-33, 202, -103), saved = false, retry = true)
 
 	@Test
@@ -229,6 +235,7 @@ class CachedMapStartupTest {
 	private fun offlineStartup(
 		start: Stance, saved: Boolean, goal: Stance = Stance(-98, 142, 111),
 		retry: Boolean = false, expectForward: Boolean = false,
+		position: Vec3 = Vec3(start.x + 0.5, start.y.toDouble(), start.z + 0.5),
 	) {
 		val source = System.getenv("NEOPATH_OFFLINE_CHUNKS")?.let(::File)
 		assumeTrue("Requires the offline lobby chunks", source?.isDirectory == true)
@@ -268,7 +275,7 @@ class CachedMapStartupTest {
 					if (goal.y > start.y || expectForward) check(frame.provisional)
 					println("BENCH $name start=$start nodes=${frame.route.nodes.size} routeMs=${elapsed()}")
 					val profile = PlayerPhysicsProfile(0.346256, 0.3, 0.08, 0.42, 1.2, 0.6, false, 0.6, 1.8)
-					certify(service, world, frame, profile, Vec3(start.x + 0.5, start.y.toDouble(), start.z + 0.5), Rotation.ZERO, ::elapsed)
+					certify(service, world, frame, profile, position, Rotation.ZERO, ::elapsed)
 					if (saved) check(frame.route.nodes == expected)
 				}
 			} finally {

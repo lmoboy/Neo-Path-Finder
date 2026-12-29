@@ -138,7 +138,8 @@ internal class PlanningJob(
 		val result = follow(frame)
 		if (result !is PathPlanResult.Failed || publications != 0 || cancelled()) return result
 		if (!frame.provisional) {
-			if (stats?.exit != SearchExit.DRAINED || stats?.expansions != 0 || result.mobs) return result
+			val failed = stats ?: return result
+			if (failed.exit != SearchExit.DRAINED || failed.expansions > EARLY_DRAIN_LIMIT || result.mobs) return result
 			val alternate = coarse.alternate(leg, start, frame, cancelled) ?: return result
 			PlanningDebugChannel.publishRoute(alternate.route)
 			return follow(alternate)
@@ -397,6 +398,8 @@ internal class PlanningJob(
 	private companion object {
 		val SPINE_MICROS_PER_EXPANSION = longArrayOf(83, 70, 100, 60, 120)
 
+		// Include a small set of rejected opening moves against a wall.
+		const val EARLY_DRAIN_LIMIT = 32
 		const val LIVE_REFINE_LEAD_FRAMES = 60
 
 		const val IMPROVER_LOG_TRIES = 100
