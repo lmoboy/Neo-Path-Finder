@@ -246,8 +246,8 @@ internal class CoarseService(
 			if (!requireSettled && frame == null && startupOptions != null && world != null &&
 				retries < 2 && !hopeless(leg, start)
 			) {
-				// A cold library can leave the initial restore running when the
-				// first retry becomes due. Give that restore one validation
+				// A cold library can leave the initial search running when the
+				// first retry becomes due. Give that search one validation
 				// budget without spending a retry or delaying changed starts.
 				val lookup = initialLookup
 				val sameLookup = leg == 0 && lookup?.start == start && lookup.goal == target &&
@@ -585,7 +585,15 @@ internal class CoarseService(
 			}
 			val guidance = if (elevated(start, goal)) direct else direct ?: timings.measure("forward") {
 				val started = System.nanoTime()
-				planner.initialRoute(start, revision) { obsolete() || System.nanoTime() - started >= FORWARD_BUDGET_NANOS }
+				// Avoid racing the same forward search on the waiting job. Its
+				// existing timeout still permits a retry if this worker stalls.
+				val sharedView = leg == 0 && planner.view === world?.snapshot
+				if (sharedView) initialLookup = InitialLookup(start, goal)
+				try {
+					planner.initialRoute(start, revision) { obsolete() || System.nanoTime() - started >= FORWARD_BUDGET_NANOS }
+				} finally {
+					if (sharedView) initialLookup = null
+				}
 			}
 			if (guidance != null && !obsolete()) {
 				publish(leg, start, guidance, timings, guidance.walkLabels())

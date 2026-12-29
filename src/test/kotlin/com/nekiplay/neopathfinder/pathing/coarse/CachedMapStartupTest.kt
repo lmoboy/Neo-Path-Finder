@@ -212,6 +212,9 @@ class CachedMapStartupTest {
 	}
 
 	@Test
+	fun longLobbyDescentWithoutHints() = offlineStartup(Stance(-25, 200, -121), saved = false)
+
+	@Test
 	fun changedLobbyStartWithoutHints() = offlineStartup(Stance(-33, 202, -103), saved = false)
 
 	@Test
@@ -253,7 +256,7 @@ class CachedMapStartupTest {
 					check(frame.route.nodes.first() == start && frame.route.goal == goal)
 					val name = if (saved) "savedStart" else if (goal.y > start.y) "uphillStart" else "changedStart"
 					if (goal.y > start.y) check(frame.provisional)
-					println("BENCH $name nodes=${frame.route.nodes.size} routeMs=${elapsed()}")
+					println("BENCH $name start=$start nodes=${frame.route.nodes.size} routeMs=${elapsed()}")
 					val profile = PlayerPhysicsProfile(0.346256, 0.3, 0.08, 0.42, 1.2, 0.6, false, 0.6, 1.8)
 					certify(service, world, frame, profile, Vec3(start.x + 0.5, start.y.toDouble(), start.z + 0.5), Rotation.ZERO, ::elapsed)
 					if (saved) check(frame.route.nodes == expected)

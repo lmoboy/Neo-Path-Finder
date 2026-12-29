@@ -18,6 +18,7 @@ which are not part of this pathfinder-only build. They have been removed.
 - Bump the mod version to 1.1.2 for the descent fix.
 
 ### Performance
+- Warm the forward search queue and defer duplicate searches on the same terrain snapshot.
 - Share decoded disk chunks across workers and repeated searches until replacement or eviction.
 - Track footing and expanded cells by packed block position during forward search.
 - Reuse identical support and clearance checks across neighboring positions on partial blocks.

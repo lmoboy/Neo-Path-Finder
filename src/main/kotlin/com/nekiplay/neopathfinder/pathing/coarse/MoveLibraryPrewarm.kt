@@ -51,11 +51,13 @@ object MoveLibraryPrewarm {
 		val view = SnapshotSimulationEnvironment.synthetic(
 			SimulationSnapshotBounds(-64, -64, -64, 64, 64, 96),
 			buildMap {
-				for (x in -12..12) for (z in -12..44) put(BlockPos(x, -1, z), SnapshotBlockPhysics.FULL_CUBE)
+				for (x in -12..12) for (z in -12..64) put(BlockPos(x, -1, z), SnapshotBlockPhysics.FULL_CUBE)
 			},
 		)
 		val planner = CoarsePlanner(view, library, Stance(0, 0, 0), Stance(0, 0, 32))
 		if (warmApproach) {
+			// Exercise the long-route queue and its packed cell table before the first command.
+			forwardRoute(view, library, Stance(-6, 0, 0), Stance(6, 0, 60), 0) { false }
 			// Prime rising and off-axis launch sweeps away from the render thread.
 			val stairs = SnapshotSimulationEnvironment.synthetic(view.bounds, buildMap {
 				for (z in 0..40) for (x in -3..3) {
