@@ -6,6 +6,7 @@ which are not part of this pathfinder-only build. They have been removed.
 ## Unreleased
 
 ### Build
+- Bump the mod version to 1.1.15 for blocked starts and simulation warmup.
 - Bump the mod version to 1.1.14 for medium route startup.
 - Bump the mod version to 1.1.13 for route recovery and simulation checks.
 - Bump the mod version to 1.1.12 for faster route startup and camera follow.
