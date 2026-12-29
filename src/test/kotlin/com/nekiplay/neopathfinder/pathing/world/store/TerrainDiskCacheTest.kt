@@ -36,6 +36,23 @@ class TerrainDiskCacheTest {
 	}
 
 	@Test
+	fun concurrentReadsAfterReopenShareOneSnapshotUntilReplacement() {
+		open().use { it.store(-2, 4, arrayOfNulls(24)) }
+		open().use { cache ->
+			val readers = List(12) {
+				java.util.concurrent.CompletableFuture.supplyAsync { cache.loadChunk(-2, 4) }
+			}
+			val first = requireNotNull(readers.first().get())
+			for (reader in readers) assertSame(first, reader.get())
+			cache.store(-2, 4, arrayOfNulls(24))
+			cache.flush()
+			assertNotSame(first, requireNotNull(cache.loadChunk(-2, 4)))
+			cache.invalidate(-2, 4)
+			assertNull(cache.loadChunk(-2, 4))
+		}
+	}
+
+	@Test
 	fun binarySnapshotPreservesGroundWaterAndAirAfterReopen() {
 		SharedConstants.tryDetectVersion()
 		Bootstrap.bootStrap()

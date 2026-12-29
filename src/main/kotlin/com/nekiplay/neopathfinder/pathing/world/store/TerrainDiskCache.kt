@@ -81,7 +81,8 @@ internal class TerrainDiskCache(
 	val navigation = NavigationCache(directory.resolve("navigation.bin"))
 
 	private val chunksDirectory: Path = directory.resolve("chunks")
-	private val available: MutableSet<Long> = ConcurrentHashMap.newKeySet()
+	// Each published snapshot has a unique token. Disk reads may finish after a replacement.
+	private val available = ConcurrentHashMap<Long, Any>()
 	@Volatile private var closed = false
 	private val regions = ConcurrentHashMap<Long, Region>()
 	// Shared across planner instances. Published section copies are read-only.
@@ -96,12 +97,12 @@ internal class TerrainDiskCache(
 	private var aggregateFlags = 0
 
 
-	fun hasChunk(chunkX: Int, chunkZ: Int): Boolean = available.contains(PathingChunk.key(chunkX, chunkZ))
+	fun hasChunk(chunkX: Int, chunkZ: Int): Boolean = available.containsKey(PathingChunk.key(chunkX, chunkZ))
 
 	val flags: Int get() = aggregateFlags
 
 	fun forEachChunk(action: (chunkX: Int, chunkZ: Int) -> Unit) {
-		val iterator = available.iterator()
+		val iterator = available.keys.iterator()
 		while (iterator.hasNext()) {
 			val key = iterator.next()
 			action(key.toInt(), (key ushr 32).toInt())
@@ -133,13 +134,13 @@ internal class TerrainDiskCache(
 			pending.computeIfPresent(key) { _, latest ->
 				if (latest === ticket) {
 					recent[key] = snapshot
-					available.add(key)
+					available[key] = ticket
 				}
 				latest
 			}
 			if (!closed && recent[key] === snapshot) NavigationWorkers.idle {
 				try {
-					snapshot.prepare { closed || key !in available || pending[key]?.let { it !== ticket } == true }
+					snapshot.prepare { closed || available[key] !== ticket || pending[key]?.let { it !== ticket } == true }
 				} catch (failure: RuntimeException) {
 					LOG.debug("Skipping optional terrain preparation at {}, {}", chunkX, chunkZ, failure)
 				}
@@ -151,24 +152,29 @@ internal class TerrainDiskCache(
 
 	fun loadChunk(chunkX: Int, chunkZ: Int): DiskChunk? {
 		val key = PathingChunk.key(chunkX, chunkZ)
-		if (closed || !available.contains(key)) return null
+		if (closed) return null
+		val version = available[key] ?: return null
 		recent[key]?.let { return it }
-		val payload = try {
-			region(chunkX shr REGION_SHIFT, chunkZ shr REGION_SHIFT, create = false)?.read(chunkX, chunkZ)
-		} catch (error: Exception) {
-			LOG.warn("Terrain cache operation failed in $directory", error)
-			null
-		}
-		if (payload == null) {
-			available.remove(key)
-			return null
-		}
-		return try {
-			decode(chunkX, chunkZ, payload)
-		} catch (error: Exception) {
-			LOG.warn("Terrain cache operation failed in $directory", error)
-			available.remove(key)
-			null
+		// Concurrent readers of this version share one decode. Writers never wait on disk reads here.
+		synchronized(version) {
+			if (closed || available[key] !== version) return null
+			recent[key]?.let { return it }
+			val snapshot = try {
+				region(chunkX shr REGION_SHIFT, chunkZ shr REGION_SHIFT, create = false)
+					?.read(chunkX, chunkZ)?.let { decode(chunkX, chunkZ, it) }
+			} catch (error: Exception) {
+				LOG.warn("Terrain cache operation failed in $directory", error)
+				null
+			}
+			if (snapshot == null) {
+				available.remove(key, version)
+				return null
+			}
+			val active = available.computeIfPresent(key) { _, current ->
+				if (current === version && !closed) recent[key] = snapshot
+				current
+			}
+			return snapshot.takeIf { active === version && !closed }
 		}
 	}
 
@@ -177,8 +183,8 @@ internal class TerrainDiskCache(
 		if (closed) return
 		val key = PathingChunk.key(chunkX, chunkZ)
 		pending.remove(key)
-		recent.remove(key)
 		available.remove(key)
+		recent.remove(key)
 		enqueue {
 			// A queued store may have published this key after the immediate removal.
 			available.remove(key)
@@ -305,7 +311,7 @@ internal class TerrainDiskCache(
 				if (index.offsets[slot] == 0 || index.lengths[slot] <= 0) continue
 				val chunkX = (regionX shl REGION_SHIFT) + (slot ushr REGION_SHIFT)
 				val chunkZ = (regionZ shl REGION_SHIFT) + (slot and REGION_MASK)
-				available.add(PathingChunk.key(chunkX, chunkZ))
+				available[PathingChunk.key(chunkX, chunkZ)] = Any()
 				aggregateFlags = aggregateFlags or (index.flags[slot] and PHYSICS_FLAGS)
 			}
 		}
